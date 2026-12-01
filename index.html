@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FRC 4-Bar Intake Visualizer</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --ink: #1b1f24; --muted: #5d6673; --line: #dfe3e8;
+    --grid: #eceff3; --grid2: #d9dee5; --accent: #2563eb; --accent-soft: rgba(37,99,235,.14);
+    --input: #e8590c; --coupler: #2563eb; --follower: #0d9488; --ground: #6b7280;
+    --bumper: #dc2626; --bumper-soft: rgba(220,38,38,.18); --frame: #4b5563; --limit: #b45309;
+    --pass: #15803d; --warn: #b45309; --fail: #dc2626; --info: #2563eb;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1216; --panel: #171b21; --ink: #e6e9ee; --muted: #9aa4b2; --line: #2a313b;
+      --grid: #1b2028; --grid2: #262d37; --accent: #60a5fa; --accent-soft: rgba(96,165,250,.18);
+      --input: #fb923c; --coupler: #60a5fa; --follower: #2dd4bf; --ground: #9ca3af;
+      --bumper: #f87171; --bumper-soft: rgba(248,113,113,.2); --frame: #9ca3af; --limit: #fbbf24;
+      --pass: #4ade80; --warn: #fbbf24; --fail: #f87171; --info: #60a5fa;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink);
+    font: 13px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .app { display: grid; grid-template-columns: 290px 1fr 320px; height: 100vh; }
+  aside { background: var(--panel); overflow-y: auto; padding: 12px 14px 24px; }
+  aside.left { border-right: 1px solid var(--line); }
+  aside.right { border-left: 1px solid var(--line); }
+  h1 { font-size: 16px; margin: 0 0 2px; }
+  .sub { color: var(--muted); font-size: 12px; margin-bottom: 10px; }
+  h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted);
+    margin: 16px 0 6px; padding-top: 10px; border-top: 1px solid var(--line); }
+  h2:first-of-type { border-top: 0; padding-top: 0; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 8px; }
+  label.f { display: flex; flex-direction: column; font-size: 11px; color: var(--muted); }
+  label.f span.u { color: var(--muted); }
+  input[type=number] { width: 100%; padding: 4px 6px; border: 1px solid var(--line); border-radius: 5px;
+    background: var(--bg); color: var(--ink); font: inherit; font-variant-numeric: tabular-nums; }
+  input[type=range] { width: 100%; }
+  button { font: inherit; padding: 5px 9px; border-radius: 6px; border: 1px solid var(--line);
+    background: var(--bg); color: var(--ink); cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 6px 0; }
+  .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+  main { position: relative; overflow: hidden; }
+  canvas#view { display: block; width: 100%; height: 100%; touch-action: none; }
+  .hud { position: absolute; left: 10px; top: 8px; background: color-mix(in srgb, var(--panel) 88%, transparent);
+    border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-variant-numeric: tabular-nums; pointer-events: none; }
+  .hud b { font-weight: 600; }
+  .hint { position: absolute; left: 10px; bottom: 8px; color: var(--muted); font-size: 11px; pointer-events: none; }
+  .err { position: absolute; right: 10px; top: 8px; background: var(--fail); color: #fff; border-radius: 6px; padding: 6px 10px; display: none; }
+  ul.checks { list-style: none; padding: 0; margin: 0; }
+  ul.checks li { display: grid; grid-template-columns: 18px 1fr; gap: 6px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+  ul.checks li .ic { font-weight: 700; text-align: center; }
+  ul.checks li.pass .ic { color: var(--pass); } ul.checks li.warn .ic { color: var(--warn); }
+  ul.checks li.fail .ic { color: var(--fail); } ul.checks li.info .ic { color: var(--info); }
+  ul.checks li .t { font-weight: 600; } ul.checks li .d { color: var(--muted); font-size: 12px; }
+  canvas#torque { width: 100%; height: 150px; display: block; border: 1px solid var(--line); border-radius: 6px; }
+  details { margin-top: 6px; } summary { cursor: pointer; color: var(--muted); }
+  details p { color: var(--muted); font-size: 12px; margin: 6px 0; }
+  .note { color: var(--muted); font-size: 11px; }
+  .shaperow { display: grid; grid-template-columns: 1fr auto auto; gap: 6px; align-items: center; margin: 4px 0; font-size: 12px; }
+  select { font: inherit; padding: 3px 4px; border: 1px solid var(--line); border-radius: 5px; background: var(--bg); color: var(--ink); }
+  .shaperow button { padding: 3px 7px; font-size: 11px; }
+  .err { max-width: 60%; }
+  .results { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 6px; }
+  .card { border: 1px solid var(--line); border-radius: 6px; padding: 4px; cursor: pointer; background: var(--bg); }
+  .card:hover { border-color: var(--accent); }
+  .card.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .card canvas { width: 100%; height: 86px; display: block; }
+  .card .st { font-size: 10.5px; color: var(--muted); line-height: 1.3; font-variant-numeric: tabular-nums; }
+  .card .st b { color: var(--ink); font-weight: 600; }
+  button.info { width: 17px; height: 17px; padding: 0; margin-left: 4px; border-radius: 50%; border: 1px solid var(--muted);
+    background: transparent; color: var(--muted); font: italic 600 11px/15px Georgia, serif; text-transform: none; letter-spacing: 0;
+    cursor: help; vertical-align: 1px; flex: none; }
+  button.info:hover, button.info.on { border-color: var(--accent); color: var(--accent); }
+  #pop { position: fixed; z-index: 50; max-width: 280px; display: none; background: var(--panel); color: var(--ink);
+    border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 12px; line-height: 1.45;
+    box-shadow: 0 6px 24px rgba(0,0,0,.18); }
+  .toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--bg);
+    padding: 6px 12px; border-radius: 6px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  @media (max-width: 1100px) {
+    .app { grid-template-columns: 1fr; height: auto; }
+    main { height: 70vh; order: -1; }
+    aside.left, aside.right { border: 0; border-top: 1px solid var(--line); }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="left">
+    <h1>4-Bar Intake Visualizer</h1>
+    <div class="sub">Side view, inches. Robot faces right; the dashed line at x = 0 is the frame perimeter.</div>
+
+    <h2>Pose</h2>
+    <label class="f">Input angle θ (deg)
+      <input type="range" id="thSlider" min="-180" max="180" step="0.5">
+    </label>
+    <div class="row">
+      <button id="setStow">Set as stowed</button>
+      <button id="setDeploy">Set as deployed</button>
+    </div>
+    <div class="row">
+      <button id="goStow">Go to stowed</button>
+      <button id="goDeploy">Go to deployed</button>
+      <button id="animate" class="primary">▶ Animate</button>
+    </div>
+    <div class="row">
+      <button id="flip" title="The same links can usually connect two ways (assembly modes)">Flip assembly</button>
+      <label><input type="checkbox" id="snap"> Snap ¼"</label>
+    </div>
+    <div class="row">
+      <button id="undo" title="Ctrl+Z">↶ Undo</button>
+      <button id="redo" title="Ctrl+Y">↷ Redo</button>
+    </div>
+    <div class="grid2" id="poseFields"></div>
+
+    <h2>Linkage</h2>
+    <div class="note" style="margin-bottom:6px">
+      <span class="swatch" style="background:var(--input)"></span>input (driven) A–B
+      <span class="swatch" style="background:var(--coupler);margin-left:6px"></span>coupler B–C
+      <span class="swatch" style="background:var(--follower);margin-left:6px"></span>follower D–C
+    </div>
+    <div class="grid2" id="linkFields"></div>
+
+    <h2>Link shapes</h2>
+    <p class="note" style="margin-top:0">Drag the ◆ in the middle of any link to curve or bend it around the bumper or frame. Double-click a ◆ to straighten. Shape only changes clearance — the motion depends only on where the pivots are.</p>
+    <div id="shapeRows"></div>
+    <div class="grid2" id="shapeFields" style="margin-top:6px"></div>
+    <label class="row" title="P slides along the B→C line, so B, C and the roller are on one straight bar"><input type="checkbox" id="barMode"> One straight bar B–C–P (C partway along it)</label>
+    <p class="note" style="margin-top:0">To put a joint partway along a different bar, extend that link past it with the "past B / past C / behind B" fields.</p>
+    <div class="row">
+      <label>Roller arm from <select id="armFrom"><option value="C">C</option><option value="B">B</option></select></label>
+      <label><input type="checkbox" id="plate"> Coupler plate</label>
+    </div>
+    <div class="row"><button id="straightAll">Straighten all</button></div>
+
+    <h2>Robot &amp; rules</h2>
+    <div class="grid2" id="envFields"></div>
+    <p class="note">Defaults are placeholders. Check this season's Game Manual for the real extension, height and bumper rules.</p>
+
+    <h2>Load</h2>
+    <div class="grid2" id="loadFields"></div>
+  </aside>
+
+  <main>
+    <canvas id="view"></canvas>
+    <div class="hud" id="hud"></div>
+    <div class="err" id="err"></div>
+    <div class="hint">Drag the dots: A, D = robot pivots · B, C = link joints · P = intake roller · ◆ = bend a link. Scroll to zoom, drag empty space to pan. Ctrl+Z undoes.</div>
+  </main>
+
+  <aside class="right">
+    <h2>Auto-solve <button type="button" class="info" aria-label="More info" data-info="Auto-solve searches tens of thousands of random four-bar linkages for you. Each one is built so the roller lands exactly on the target when deployed. It then folds the linkage back until everything fits inside the frame perimeter, and runs every check (bumper, frame rail, floor, extension and height limits, transmission angle). Only designs that pass everything are shown.">i</button></h2>
+    <p class="note" style="margin-top:0">Drag the <b>⊕ target</b> to where the roller should be when deployed, and the corners of the <b>green zone</b> to where pivots A and D may mount. Press <b>i</b> buttons for details.</p>
+    <div class="grid2" id="solveFields"></div>
+    <div class="row"><label><input type="checkbox" id="useAngle"> Set deployed intake angle</label><button type="button" class="info" aria-label="More info" data-info="Also control which way the intake points when deployed, for example so the game piece feeds in at the right angle. The angle is the direction of the roller arm, from the joint it hangs off (C, or B) to the roller: 0° points straight forward, -45° forward and down, -90° straight down. Drag the green handle on the line behind the target to set it.">i</button></div>
+    <div class="grid2" id="angleFields"></div>
+    <div class="row"><label><input type="checkbox" id="useHandoff"> Pass through a handoff point</label><button type="button" class="info" aria-label="More info" data-info="Make the roller pass through a second point on its way in, such as where it hands the game piece to the indexer or shooter. The solver uses two-position synthesis: it places pivots A and D so the linkage can hold the roller at both the target and the handoff point. Drag the amber circle on the drawing to move it.">i</button></div>
+    <div class="grid2" id="handoffFields"></div>
+    <div class="row">
+      <label>Prefer <select id="prefer">
+        <option value="balanced">Balanced</option>
+        <option value="compact">Shortest when stowed</option>
+        <option value="vertical">Folds upright (thin, beside the bumper)</option>
+        <option value="torque">Lowest torque</option>
+        <option value="transmission">Smoothest motion</option>
+      </select></label><button type="button" class="info" aria-label="More info" data-info="How to rank the designs that pass. Balanced: a mix of smooth motion, short swing, low height and low torque. Shortest when stowed: lowest folded height. Folds upright: thinnest front-to-back, bars standing nearly vertical right behind the bumper. Lowest torque: easiest for the motor to hold against gravity. Smoothest motion: best transmission angle, least chance of binding.">i</button>
+    </div>
+    <div class="row">
+      <label>Curved links <select id="bendMode">
+        <option value="needed">Where needed (mix)</option>
+        <option value="pair">Both arms curved</option>
+        <option value="off">Straight only</option>
+      </select></label><button type="button" class="info" aria-label="More info" data-info="Curving a bar never changes how the linkage moves (that only depends on the pivot positions), but it changes what the bar hits. Where needed: if a straight bar would hit the bumper, frame rail or floor, try curving the input, the follower, or both, and list each working option. Both arms curved: every result has the input and follower curved together, like a pair of matching bent arms. Straight only: no curves, simplest to build.">i</button>
+    </div>
+    <div class="row">
+      <label><input type="checkbox" id="showSolve"> Show target</label><button type="button" class="info" aria-label="More info" data-info="Shows or hides the green target circle and pivot-zone box on the drawing (and their drag handles). Turn it off when you just want to look at your design.">i</button>
+    </div>
+    <div class="row">
+      <button id="targetFromDesign">Target = current deployed</button><button type="button" class="info" aria-label="More info" data-info="Moves the target to wherever your current design&#x27;s roller is when deployed. Handy for asking: what other linkages reach the same spot?">i</button>
+    </div>
+    <div class="row">
+      <button id="solveBtn" class="primary">Find designs</button><button type="button" class="info" aria-label="More info" data-info="Runs the search (about 40,000 linkages, a few seconds). Results appear as it goes; press Stop any time. Click a result to load it into the editor, then Animate it or keep tweaking. Ctrl+Z takes you back to your previous design.">i</button>
+    </div>
+    <div class="note" id="solveStatus"></div>
+    <div class="note" id="resultsHead" style="display:none;margin-top:6px">Results <button type="button" class="info" aria-label="More info" data-info="Each card shows the folded pose (faded) and deployed pose (solid). Swing: how far the input link rotates between stowed and deployed. Transm.: worst transmission angle over the motion (higher is smoother, aim for 40 degrees or more). Tall x deep: size of the folded intake. Lean: how far the bars tilt from vertical when folded. in-lb: peak torque at the input pivot to hold the intake up. Curved: which bars are bent.">i</button></div>
+    <div class="results" id="solveResults"></div>
+
+    <h2>Checks</h2>
+    <ul class="checks" id="checks"></ul>
+
+    <h2>Holding torque at input pivot</h2>
+    <canvas id="torque"></canvas>
+    <div class="note" id="torqueNote"></div>
+
+    <h2>Export</h2>
+    <div class="row">
+      <button id="copyLink">Copy share link</button>
+      <button id="copyJson">Copy JSON</button>
+    </div>
+    <div class="row">
+      <button id="copyCsv">Copy angle table (CSV)</button>
+      <button id="copyPts">Copy pivot coords</button>
+    </div>
+    <div class="row">
+      <button id="fit">Fit view</button>
+      <button id="reset">Reset to example</button>
+    </div>
+
+    <h2>Learn</h2>
+    <details><summary>What is a 4-bar?</summary>
+      <p>Four links joined in a loop: the robot frame (ground, A–D), the driven <b>input</b> link (A–B), the <b>coupler</b> (B–C) that carries the intake, and the <b>follower</b> (D–C). Turning the input moves the coupler through a path that's more than a simple arc, so the intake can fold up inside the frame and reach out over the bumper.</p></details>
+    <details><summary>Transmission angle</summary>
+      <p>The angle between the coupler and the follower at C. Near 90° the motor pushes the linkage efficiently. Below about 40° (or above 140°) it starts to bind, and at 0° or 180° the linkage locks (toggle). Aim to stay between about 40° and 140° over the whole motion.</p></details>
+    <details><summary>Grashof's rule</summary>
+      <p>Take the shortest (s) and longest (l) links and the other two (p, q). If s + l ≤ p + q, at least one link can spin all the way around. An intake rarely needs full rotation, but the rule tells you where the linkage will lock if you push it too far.</p></details>
+    <details><summary>Holding torque</summary>
+      <p>How hard the motor must push to hold the intake still against gravity at each angle (virtual work: weight × how fast the intake rises per radian of input). Only the intake weight at P is counted, not the links. Divide by your gear ratio for motor-side torque.</p></details>
+    <details><summary>Using the angle table in WPILib</summary>
+      <p>Mechanism2d can't solve a closed loop by itself. Paste the CSV into your code (or interpolate it): drive the input ligament with θ, and set the coupler ligament angle to <i>coupler_rel_deg</i> (relative to the input link).</p></details>
+  </aside>
+</div>
+<div class="toast" id="toast"></div>
+<div id="pop" role="tooltip"></div>
+
+<script src="linkage.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
