@@ -238,6 +238,17 @@
   // Builds linkages whose deployed pose puts the roller exactly on the target, then looks for the
   // nearest input angle (either direction) where everything folds inside the frame perimeter.
   // opts: { target:{x,y}, zone:{x0,x1,y0,y1} (where pivots A, D may mount), minMu, prefer, load, keep }
+  // Adds a candidate to a best-first result list, dropping near-duplicates and keeping the top `keep`.
+  // Near-identical pivots and lengths count as the same design only if the same links are curved.
+  function mergeResult(list, cand, keep) {
+    const p = cand.p;
+    const twin = list.findIndex(o => o.curved === cand.curved && dist(o.p.A, p.A) < 1.5 && dist(o.p.D, p.D) < 1.5 &&
+      Math.abs(o.p.a - p.a) < 1.5 && Math.abs(o.p.c - p.c) < 1.5);
+    if (twin >= 0) { if (list[twin].score >= cand.score) return list; list.splice(twin, 1); }
+    list.push(cand); list.sort((m, n) => n.score - m.score);
+    if (list.length > keep) list.length = keep;
+    return list;
+  }
   function createSolver(base, env, opts) {
     const T = opts.target, hw = (base.linkW || 0) / 2, r = base.rollerD / 2, ff = env.frameFront;
     const Z = { x0: Math.min(opts.zone.x0, opts.zone.x1), x1: Math.max(opts.zone.x0, opts.zone.x1),
@@ -322,13 +333,7 @@
     function consider(p, R, swing, hd) {
       const s = score(R, swing, p) - 3 * (hd || 0); // passing right through the handoff point beats just grazing it
       const cand = { p, R, swing, score: s, handoffD: HO ? hd : null, bent: bentCount(p), curved: sig(p) };
-      const list = st.results;
-      // near-identical pivots and lengths count as the same design only if the same links are curved
-      const twin = list.findIndex(o => o.curved === cand.curved && dist(o.p.A, p.A) < 1.5 && dist(o.p.D, p.D) < 1.5 &&
-        Math.abs(o.p.a - p.a) < 1.5 && Math.abs(o.p.c - p.c) < 1.5);
-      if (twin >= 0) { if (list[twin].score >= s) return; list.splice(twin, 1); }
-      list.push(cand); list.sort((m, n) => n.score - m.score);
-      if (list.length > keep) list.length = keep;
+      mergeResult(st.results, cand, keep);
     }
     function tryOne() {
       st.tried++;
@@ -407,7 +412,7 @@
     return st;
   }
 
-  const api = { createSolver, solve, branchOf, couplerCoords, analyze, grashof, couplerCurve, segHitsRect, circleHitsRect, dist, RAD,
+  const api = { createSolver, mergeResult, solve, branchOf, couplerCoords, analyze, grashof, couplerCurve, segHitsRect, circleHitsRect, dist, RAD,
     segDist, pathDistance, armAngle, stowShape, bendPoint, bendLocal, shapePts, linkShapes, linkEnds };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Linkage = api;

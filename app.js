@@ -667,6 +667,14 @@
   }
 
   new ResizeObserver(() => { resize(); drawTorque(); }).observe(cv.parentElement);
+  // ---------- collapsible linkage panel ----------
+  function setLeft(open) {
+    document.querySelector('.app').classList.toggle('left-collapsed', !open);
+    try { localStorage.setItem('fourbar-left-open', open ? '1' : '0'); } catch (e) {}
+  }
+  $('collapseLeft').addEventListener('click', () => setLeft(false));
+  $('expandLeft').addEventListener('click', () => setLeft(true));
+  try { if (localStorage.getItem('fourbar-left-open') === '0') setLeft(false); } catch (e) {}
   if (window.matchMedia) window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { draw(); drawTorque(); });
   // ---------- auto-solve ----------
   let solveRun = null, solveList = [];
@@ -681,30 +689,76 @@
     S.solver.show = true; update(false);
   };
   $('solveBtn').onclick = () => { if (solveRun) finishSolve(); else startSolve(); };
+  const SOLVE_LIMIT = 40000, KEEP = 8;
+  // Web Workers need the page served over http(s); opened straight from disk we fall back to the main thread.
+  let workersOK = typeof Worker !== 'undefined' && location.protocol !== 'file:';
+  const showProgress = (sv) => {
+    $('solveStatus').textContent = `Tried ${sv.tried.toLocaleString()} linkages · ${sv.valid.toLocaleString()} pass every check${sv.repaired ? ` (${sv.repaired.toLocaleString()} thanks to curved links)` : ''}`;
+  };
   function startSolve() {
     stopAnim();
     const Z = S.solver;
-    const sv = L.createSolver(clone(S), S.env, {
+    const opts = {
       target: { x: Z.tx, y: Z.ty }, zone: { x0: Z.zx0, x1: Z.zx1, y0: Z.zy0, y1: Z.zy1 },
-      minMu: Z.minMu, prefer: Z.prefer, load: S.load, keep: 8, bendMode: Z.bendMode || 'needed',
+      minMu: Z.minMu, prefer: Z.prefer, load: S.load, keep: KEEP, bendMode: Z.bendMode || 'needed',
       angle: Z.useAngle ? Z.angle : null, angleTol: Z.angleTol,
       handoff: Z.useHandoff ? { x: Z.hx, y: Z.hy, tol: Z.htol } : null,
-    });
-    const run = { sv, live: true }; solveRun = run;
+    };
     $('solveBtn').textContent = '■ Stop';
-    const LIMIT = 40000;
+    if (workersOK) startWorkers(clone(S), clone(S.env), opts); else startMainThread(clone(S), opts);
+  }
+  // Split the search across one worker per CPU core (leaving one for the page), merge their best results.
+  function startWorkers(base, env, opts) {
+    const n = Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 4) - 1));
+    const run = { workers: [], parts: [], live: true, done: 0, t0: performance.now() };
+    const sv = { tried: 0, valid: 0, repaired: 0, results: [] };
+    run.sv = sv; solveRun = run;
+    let dirty = false;
+    const merge = () => {
+      sv.tried = sv.valid = sv.repaired = 0; const all = [];
+      for (const p of run.parts) if (p) { sv.tried += p.tried; sv.valid += p.valid; sv.repaired += p.repaired; all.push(...p.results); }
+      all.sort((a, b) => b.score - a.score);
+      sv.results = all.reduce((list, c) => L.mergeResult(list, c, KEEP), []);
+    };
+    const paint = () => { // redraw at most once per frame
+      if (!run.live) return;
+      if (dirty) { dirty = false; merge(); renderResults(sv.results); showProgress(sv); }
+      requestAnimationFrame(paint);
+    };
+    requestAnimationFrame(paint);
+    for (let i = 0; i < n; i++) {
+      let w;
+      try { w = new Worker('solver-worker.js'); } catch (e) { run.live = false; workersOK = false; return startMainThread(base, opts); }
+      run.workers.push(w);
+      w.onmessage = (e) => {
+        if (!run.live) return;
+        run.parts[i] = e.data; dirty = true;
+        if (e.data.type === 'done' && ++run.done === n) { merge(); renderResults(sv.results); showProgress(sv); finishSolve(); }
+      };
+      w.onerror = (e) => { // e.g. the browser blocks workers here: redo the search on the page instead
+        e.preventDefault(); if (!run.live) return;
+        finishSolve(true); workersOK = false; $('solveBtn').textContent = '■ Stop'; startMainThread(base, opts);
+      };
+      w.postMessage({ type: 'start', base, env, opts, limit: Math.ceil(SOLVE_LIMIT / n) });
+    }
+  }
+  function startMainThread(base, opts) {
+    const sv = L.createSolver(base, S.env, opts);
+    const run = { sv, live: true, workers: [] }; solveRun = run;
     const tick = () => {
       if (!run.live) return;
       sv.step(1500);
-      renderResults(sv.results);
-      $('solveStatus').textContent = `Tried ${sv.tried.toLocaleString()} linkages · ${sv.valid.toLocaleString()} pass every check${sv.repaired ? ` (${sv.repaired.toLocaleString()} thanks to curved links)` : ''}`;
-      if (sv.tried < LIMIT) setTimeout(tick, 0); else finishSolve();
+      renderResults(sv.results); showProgress(sv);
+      if (sv.tried < SOLVE_LIMIT) setTimeout(tick, 0); else finishSolve();
     };
     setTimeout(tick, 0);
   }
-  function finishSolve() {
+  function finishSolve(silent) {
     if (!solveRun) return;
-    const sv = solveRun.sv; solveRun.live = false; solveRun = null;
+    const sv = solveRun.sv; solveRun.live = false;
+    for (const w of solveRun.workers) w.terminate();
+    solveRun = null;
+    if (silent) return;
     $('solveBtn').textContent = 'Find designs';
     if (!sv.results.length) $('solveStatus').textContent =
       `No designs found in ${sv.tried.toLocaleString()} tries. Try a bigger pivot zone, a target closer to the frame, or a lower min transmission.`;
