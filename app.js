@@ -20,11 +20,13 @@
       follower: { u: 0.5, v: 2, style: 'curve' }, arm: { u: 0.5, v: 0, style: 'curve' },
     },
     armFrom: 'C', plate: true, linkW: 1, barMode: false,
-    ext: { input: 0, follower: 0, coupler: 0 },
+    ext: { input: 0, follower: 0, coupler: 0, inputBack: 0, followerBack: 0 },
+    outline: { on: false, pts: [] },
     solver: { tx: 6.5, ty: 1, zx0: -14, zx1: -1, zy0: 4, zy1: 20, minMu: 35, prefer: 'balanced', show: true, bendMode: 'needed',
-      useAngle: false, angle: -45, angleTol: 10, useHandoff: false, hx: -6, hy: 14, htol: 1 },
-    env: { frameFront: 0, frameLen: 28, bumperDepth: 3.25, bumperBottom: 2, bumperTop: 7, extLimit: 12, heightLimit: 42 },
+      useAngle: false, angle: -45, angleTol: 10, useHandoff: false, hx: -6, hy: 14, htol: 1, useStowPt: false, sx: -3, sy: 15, plateMode: 'keep' },
+    env: { frameFront: 0, frameLen: 28, bumperDepth: 3.25, bumperBottom: 2, bumperTop: 7, extLimit: 12, heightLimit: 42, margin: 0.5 },
     load: { massLb: 5, ratio: 25 },
+    piece: { show: false, shape: 'ball', w: 7, h: 7, x: 11, y: 3.5 },
     snap: true,
   };
 
@@ -60,11 +62,20 @@
       ['pu', 'P along B→C', 'in'], ['pv', 'P offset ⟂', 'in'],
     ],
     shapeFields: [['linkW', 'Link width', 'in'], ['ext.input', 'Input past B', 'in'],
-      ['ext.follower', 'Follower past C', 'in'], ['ext.coupler', 'Coupler behind B', 'in']],
+      ['ext.follower', 'Follower past C', 'in'], ['ext.coupler', 'Coupler behind B', 'in'],
+      ['ext.inputBack', 'Input behind A', 'in', "Carry the input arm past its frame pivot A, for example to a gear, sprocket or counterweight on the far side of the pivot."],
+      ['ext.followerBack', 'Follower behind D', 'in', "Carry the follower arm past its frame pivot D."]],
     envFields: [
       ['env.extLimit', 'Max extension', 'in'], ['env.heightLimit', 'Max height', 'in'],
+      ['env.margin', 'Safety margin', 'in', "Keeps the whole motion this far inside the max height and max extension, so a design still passes after build error, flex or bumper squish. Auto-solve only shows designs that stay inside the margin. 0 turns it off."],
       ['env.bumperDepth', 'Bumper depth', 'in'], ['env.frameLen', 'Frame length', 'in'],
       ['env.bumperBottom', 'Bumper bottom', 'in'], ['env.bumperTop', 'Bumper top', 'in'],
+    ],
+    pieceFields: [
+      ['piece.w', 'Width', 'in', "Size of the game piece front-to-back, as seen from the side."],
+      ['piece.h', 'Height', 'in', "Height of the game piece. Balls, rings and hexagons keep width and height equal."],
+      ['piece.x', 'Center x', 'in', "Forward/back position of the piece's center (0 = frame perimeter)."],
+      ['piece.y', 'Center y', 'in', "Height of the piece's center above the carpet. Half its height = sitting on the carpet."],
     ],
     loadFields: [['load.massLb', 'Intake weight', 'lb'], ['load.ratio', 'Gear ratio', ':1']],
     solveFields: [
@@ -74,11 +85,15 @@
       ['solver.zx1', 'Pivot zone x max', 'in', "Front edge of the pivot box. Usually just inside the frame perimeter (a bit less than 0)."],
       ['solver.zy0', 'Pivot zone y min', 'in', "Bottom of the pivot box: the lowest height you can mount a pivot (above the frame rail)."],
       ['solver.zy1', 'Pivot zone y max', 'in', "Top of the pivot box: the highest you can mount a pivot (for example the top of a tower or upright)."],
-      ['solver.minMu', 'Min transmission', '°', "Designs whose transmission angle drops below this anywhere in the motion are thrown out. Higher = smoother, less binding, but fewer designs. 35-45 degrees is a good range; raise it if results feel like they would jam."],
+      ['solver.minMu', 'Min transmission', '°', "The transmission angle is the angle at joint C between the coupler (blue) and the follower (teal). Near 90°, the coupler pushes across the follower, so almost all the force turns it (green arrow). As the angle gets small (or close to 180°), the coupler pushes along the follower, straight into its pivot, so the force is wasted (red arrow) and the linkage binds or jams. At 0° it locks completely. This setting is the lowest angle allowed anywhere in the motion: designs that dip below it are thrown out. 35-45° is a good range; higher is smoother but finds fewer designs."],
     ],
     angleFields: [
       ['solver.angle', 'Intake angle', '°', "Direction of the roller arm when deployed, in degrees from horizontal. 0 = pointing forward, negative = pointing down toward the carpet, -90 = straight down."],
       ['solver.angleTol', 'Tolerance ±', '°', "How far off the angle is allowed to be. A wider tolerance finds more designs."],
+    ],
+    stowFields: [
+      ['solver.sx', 'Stowed x', 'in', "Forward/back position of the roller center when stowed (0 = frame perimeter, negative = inside the robot). It must leave room for the roller inside the frame."],
+      ['solver.sy', 'Stowed y', 'in', "Height of the roller center above the carpet when stowed."],
     ],
     handoffFields: [
       ['solver.hx', 'Handoff x', 'in', "Forward/back position the roller center should pass through on the way in (same axes as the target: 0 = frame perimeter, negative = inside the robot)."], ['solver.hy', 'Handoff y', 'in', "Height above the carpet the roller center should pass through on the way in."],
@@ -86,15 +101,25 @@
     ],
   };
   // ---------- info buttons ----------
-  function infoButton(text) {
+  function infoButton(text, demo) {
     const b = document.createElement('button');
     b.type = 'button'; b.className = 'info'; b.textContent = 'i'; b.setAttribute('aria-label', 'More info'); b.dataset.info = text;
+    if (demo) b.dataset.demo = demo;
     return b;
   }
-  let popFor = null;
-  function hidePop() { $('pop').style.display = 'none'; if (popFor) popFor.classList.remove('on'); popFor = null; }
+  let popFor = null, stopDemo = null;
+  function hidePop() {
+    $('pop').style.display = 'none'; if (popFor) popFor.classList.remove('on'); popFor = null;
+    if (stopDemo) { stopDemo(); stopDemo = null; }
+  }
   function showPop(btn) {
-    const pop = $('pop'); pop.textContent = btn.dataset.info; pop.style.display = 'block';
+    const pop = $('pop'); pop.textContent = ''; pop.style.display = 'block';
+    const key = btn.dataset.demo;
+    if (key && window.InfoDemos && InfoDemos.has(key)) { // a small looping animation of what the setting means
+      const c = document.createElement('canvas'); c.className = 'demo'; pop.appendChild(c);
+      stopDemo = InfoDemos.start(c, key);
+    }
+    const p = document.createElement('div'); p.textContent = btn.dataset.info; pop.appendChild(p);
     const r = btn.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
     let x = Math.min(window.innerWidth - w - 8, Math.max(8, r.left + r.width / 2 - w / 2));
     let y = r.bottom + 6; if (y + h > window.innerHeight - 8) y = r.top - h - 6;
@@ -109,7 +134,7 @@
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hidePop(); });
   document.querySelectorAll('aside').forEach(a => a.addEventListener('scroll', hidePop));
 
-  const POSITIVE = ['a', 'b', 'c', 'rollerD', 'load.ratio', 'solver.htol'];
+  const POSITIVE = ['a', 'b', 'c', 'rollerD', 'load.ratio', 'solver.htol', 'piece.w', 'piece.h'];
   const getP = (path) => path.split('.').reduce((o, k) => o[k], S);
   const setP = (path, v) => { const ks = path.split('.'); const last = ks.pop(); ks.reduce((o, k) => o[k], S)[last] = v; };
   const inputs = {};
@@ -117,13 +142,15 @@
     for (const [path, label, unit, tip] of list) {
       const lab = document.createElement('label'); lab.className = 'f';
       lab.innerHTML = `<span>${label} <span class="u">(${unit})</span></span>`;
-      if (tip) lab.firstChild.appendChild(infoButton(tip));
+      if (tip) lab.firstChild.appendChild(infoButton(tip, path));
       const inp = document.createElement('input'); inp.type = 'number'; inp.step = unit === '°' ? '1' : '0.25';
       inp.addEventListener('input', () => {
         const v = parseFloat(inp.value); if (!isFinite(v)) return;
         if (POSITIVE.includes(path) && v <= 0) return;
-        if ((path === 'linkW' || path.startsWith('ext.') || path === 'solver.angleTol') && v < 0) return;
-        stopAnim(); beginEdit(); setP(path, v); if (S.barMode) S.pv = 0; update(false);
+        if ((path === 'linkW' || path.startsWith('ext.') || path === 'solver.angleTol' || path === 'env.margin') && v < 0) return;
+        stopAnim(); beginEdit(); setP(path, v); if (S.barMode) S.pv = 0;
+        if ((path === 'piece.w' || path === 'piece.h') && ROUND.includes(S.piece.shape)) S.piece.w = S.piece.h = v;
+        update(false);
       });
       inp.addEventListener('blur', endEdit);
       lab.appendChild(inp); $(box).appendChild(lab); inputs[path] = inp;
@@ -145,6 +172,12 @@
     const k = e.target.dataset.straight; if (!k) return;
     snapshot(); S.shapes[k].v = 0; S.shapes[k].u = 0.5; update(false);
   });
+  $('outlineOn').addEventListener('change', (e) => {
+    snapshot(); S.outline.on = e.target.checked;
+    if (S.outline.on && S.outline.pts.length < 3) S.outline.pts = L.defaultOutline(S);
+    update(false);
+  });
+  $('outlineReset').onclick = () => { snapshot(); S.outline.pts = L.defaultOutline(S); update(false); };
   $('straightAll').onclick = () => { snapshot(); for (const k of LINKS) { S.shapes[k].v = 0; S.shapes[k].u = 0.5; } update(false); };
   $('armFrom').addEventListener('change', (e) => { snapshot(); S.armFrom = e.target.value; update(false); });
   $('plate').addEventListener('change', (e) => { snapshot(); S.plate = e.target.checked; update(false); });
@@ -166,8 +199,21 @@
     for (const sel of $('shapeRows').querySelectorAll('select')) sel.value = S.shapes[sel.dataset.k].style;
     $('armFrom').value = S.armFrom; $('plate').checked = S.plate !== false; $('barMode').checked = !!S.barMode;
     $('prefer').value = S.solver.prefer; $('showSolve').checked = !!S.solver.show; $('bendMode').value = S.solver.bendMode || 'needed';
-    $('useAngle').checked = !!S.solver.useAngle; $('angleFields').style.display = S.solver.useAngle ? '' : 'none';
-    $('useHandoff').checked = !!S.solver.useHandoff; $('handoffFields').style.display = S.solver.useHandoff ? '' : 'none';
+    // optional settings stay on screen (greyed out when off) so ticking a box never moves the rest of the panel
+    const dim = (id, on) => { $(id).classList.toggle('off', !on); for (const c of $(id).querySelectorAll('input, select, button')) c.disabled = !on; };
+    $('useAngle').checked = !!S.solver.useAngle; dim('angleFields', !!S.solver.useAngle);
+    $('useHandoff').checked = !!S.solver.useHandoff; dim('handoffFields', !!S.solver.useHandoff);
+    $('useStowPt').checked = !!S.solver.useStowPt; dim('stowFields', !!S.solver.useStowPt);
+    $('pieceShow').checked = !!S.piece.show; $('pieceShape').value = S.piece.shape;
+    const ol = L.hasOutline(S); $('outlineOn').checked = ol; dim('outlineTools', ol);
+    // Grey things out instead of hiding them, so nothing above the control you clicked moves.
+    $('plateMode').value = S.solver.plateMode || 'keep'; $('plateMode').disabled = !ol;
+    $('plateHint').style.visibility = ol ? 'hidden' : 'visible'; // keeps its space either way
+    for (const row of $('shapeRows').children) {
+      const k = row.querySelector('select').dataset.k, off = ol && (k === 'coupler' || k === 'arm');
+      row.classList.toggle('off', off); row.title = off ? 'Part of the custom coupler plate' : '';
+      for (const c of row.querySelectorAll('select, button')) c.disabled = off;
+    }
     $('armFrom').disabled = $('plate').disabled = !!S.barMode; inputs.pv.disabled = !!S.barMode;
   }
 
@@ -198,7 +244,7 @@
     curPose = L.solve(S, S.th);
     if (curPose) lastGood = curPose;
     R = L.analyze(S, S.env, S.load);
-    syncInputs(); renderChecks(); drawTorque(); saveState();
+    syncInputs(); renderChecks(); drawTorque(); saveState(); solveWarning();
     if (fit) fitView(); else draw();
   }
 
@@ -227,7 +273,16 @@
   function text(s, p, color, dx, dy, align) {
     const q = toS(p); ctx.fillStyle = color; ctx.font = '600 12px system-ui, sans-serif';
     ctx.textAlign = align || 'left'; ctx.fillText(s, q.x + (dx || 0), q.y + (dy || 0));
+    const w = ctx.measureText(s).width, x = q.x + (dx || 0) - (align === 'right' ? w : align === 'center' ? w / 2 : 0);
+    return { x, y: q.y + (dy || 0) - 12, w, h: 16 };
   }
+  // Limit labels on the drawing that can be double-clicked to edit their value.
+  let labelBoxes = [];
+  function editText(path, s, p, color, dx, dy, align) {
+    const b = text(s, p, color, dx, dy, align);
+    labelBoxes.push(Object.assign(b, { path }));
+  }
+  const labelAt = (x, y) => labelBoxes.find(b => x >= b.x - 3 && x <= b.x + b.w + 3 && y >= b.y - 3 && y <= b.y + b.h + 3);
   function drawGrid() {
     const tl = toW(0, 0), br = toW(W, H);
     const minor = view.scale > 6 ? 1 : 6;
@@ -239,6 +294,7 @@
 
   // A link body: translucent band at true width + solid centerline
   function drawLink(pts, color, solid) {
+    if (!pts) return;
     const w = Math.max(4, S.linkW * view.scale);
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
     ctx.globalAlpha *= 0.35; polyline(pts, color, w); ctx.globalAlpha /= 0.35;
@@ -259,6 +315,14 @@
       ctx.closePath(); ctx.fill();
       drawLink(sh.close, col('coupler'), 1.5);
     }
+    if (sh.outline) { // custom coupler plate
+      ctx.fillStyle = tint ? 'rgba(220,38,38,.12)' : css('--accent-soft'); ctx.beginPath();
+      sh.outline.forEach((p, i) => { const s = toS(p); i ? ctx.lineTo(s.x, s.y) : ctx.moveTo(s.x, s.y); });
+      ctx.closePath(); ctx.fill(); polyline(sh.outline, col('coupler'), 2);
+      ctx.globalAlpha *= 0.5; polyline([q.B, q.C], col('coupler'), 1, [3, 3]); ctx.globalAlpha /= 0.5;
+    }
+    if (sh.inputBack) drawLink(sh.inputBack, col('input'), 3);
+    if (sh.followerBack) drawLink(sh.followerBack, col('follower'), 3);
     if (sh.inputExt) drawLink(sh.inputExt, col('input'), 3);
     if (sh.followerExt) drawLink(sh.followerExt, col('follower'), 3);
     if (sh.couplerExt) drawLink(sh.couplerExt, col('coupler'), 3);
@@ -269,16 +333,22 @@
     circleW(q.P, r, tint ? null : css('--accent-soft'), col('coupler'), 2);
     if (labels) {
       // bend handles (diamonds)
-      for (const k of LINKS) {
+      for (const k of activeLinks()) {
         const [p0, p1] = L.linkEnds(S, q, k), M = toS(L.bendPoint(p0, p1, S.shapes[k]));
         ctx.save(); ctx.translate(M.x, M.y); ctx.rotate(Math.PI / 4);
         ctx.fillStyle = css('--panel'); ctx.strokeStyle = css(LINK_COLOR[k]); ctx.lineWidth = 2;
         ctx.fillRect(-4, -4, 8, 8); ctx.strokeRect(-4, -4, 8, 8); ctx.restore();
       }
+      if (sh.outline) for (const v of sh.outline.slice(0, -1)) { // plate corner dots
+        const s = toS(v); ctx.beginPath(); ctx.arc(s.x, s.y, 4.5, 0, Math.PI * 2);
+        ctx.fillStyle = css('--panel'); ctx.fill(); ctx.strokeStyle = css('--coupler'); ctx.lineWidth = 2; ctx.stroke();
+      }
       drawJoints(q);
     }
     ctx.globalAlpha = 1;
   }
+  // Links that have their own bend handle (with a custom plate, the coupler and roller arm are part of the plate).
+  const activeLinks = () => L.hasOutline(S) ? ['input', 'follower'] : LINKS;
   function drawJoints(q) {
     for (const [k, p, col] of [['A', q.A, '--ground'], ['D', q.D, '--ground'], ['B', q.B, '--input'], ['C', q.C, '--follower'], ['P', q.P, '--coupler']]) {
       if (!p) continue;
@@ -311,10 +381,22 @@
     line({ x: ff, y: br.y }, { x: ff, y: tl.y }, css('--frame'), 1.5, [6, 4]);
     text('frame perimeter', { x: ff, y: tl.y }, css('--muted'), -4, 16, 'right');
     line({ x: ff + E.extLimit, y: br.y }, { x: ff + E.extLimit, y: tl.y }, css('--limit'), 1.5, [6, 4]);
-    text(`extension limit (${E.extLimit}")`, { x: ff + E.extLimit, y: tl.y }, css('--limit'), 4, 16);
+    labelBoxes = [];
+    editText('env.extLimit', `extension limit (${E.extLimit}")`, { x: ff + E.extLimit, y: tl.y }, css('--limit'), 4, 16);
     line({ x: tl.x, y: E.heightLimit }, { x: br.x, y: E.heightLimit }, css('--limit'), 1.5, [6, 4]);
-    text(`height limit (${E.heightLimit}")`, { x: tl.x, y: E.heightLimit }, css('--limit'), 8, -5);
+    editText('env.heightLimit', `height limit (${E.heightLimit}")`, { x: tl.x, y: E.heightLimit }, css('--limit'), 8, -5);
+    const mg = E.margin || 0;
+    if (mg > 0) { // safety-margin lines just inside the limits
+      ctx.globalAlpha = 0.5;
+      line({ x: ff + E.extLimit - mg, y: br.y }, { x: ff + E.extLimit - mg, y: tl.y }, css('--limit'), 1, [2, 4]);
+      line({ x: tl.x, y: E.heightLimit - mg }, { x: br.x, y: E.heightLimit - mg }, css('--limit'), 1, [2, 4]);
+      ctx.globalAlpha = 0.8;
+      editText('env.margin', `safety margin (${mg}")`, { x: ff + E.extLimit - mg, y: tl.y }, css('--limit'), -4, 32, 'right');
+      editText('env.margin', `safety margin (${mg}")`, { x: tl.x, y: E.heightLimit - mg }, css('--limit'), 8, 15);
+      ctx.globalAlpha = 1;
+    }
 
+    if (S.piece.show) drawPiece();
     if (S.solver.show) drawSolveOverlay();
     ctx.globalAlpha = 0.35;
     for (const pl of L.couplerCurve(S, 1)) polyline(pl, css('--coupler'), 1, [3, 3]);
@@ -369,6 +451,34 @@
       ctx.beginPath(); ctx.moveTo(hs.x - 6, hs.y); ctx.lineTo(hs.x + 6, hs.y); ctx.moveTo(hs.x, hs.y - 6); ctx.lineTo(hs.x, hs.y + 6); ctx.stroke();
       text('handoff', H, am, hr + 4, -4);
     }
+    if (Z.useStowPt) { // stowed point: purple square
+      const SP = { x: Z.sx, y: Z.sy }, ss = toS(SP), pc = css('--stow');
+      ctx.strokeStyle = pc; ctx.lineWidth = 2; ctx.strokeRect(ss.x - 8, ss.y - 8, 16, 16);
+      ctx.beginPath(); ctx.moveTo(ss.x - 5, ss.y); ctx.lineTo(ss.x + 5, ss.y); ctx.moveTo(ss.x, ss.y - 5); ctx.lineTo(ss.x, ss.y + 5); ctx.stroke();
+      text('stowed', SP, pc, 12, -6);
+    }
+  }
+  // ---------- game piece ----------
+  const ROUND = ['ball', 'ring', 'hex'];
+  const pieceCorner = () => ({ x: S.piece.x + S.piece.w / 2, y: S.piece.y + S.piece.h / 2 });
+  function drawPiece() {
+    const G = S.piece, c = toS({ x: G.x, y: G.y }), w = G.w * view.scale, h = G.h * view.scale, col = css('--piece');
+    ctx.save(); ctx.beginPath();
+    if (G.shape === 'ball' || G.shape === 'ring') {
+      ctx.ellipse(c.x, c.y, w / 2, h / 2, 0, 0, Math.PI * 2);
+      if (G.shape === 'ring') { ctx.moveTo(c.x + w * 0.28, c.y); ctx.ellipse(c.x, c.y, w * 0.28, h * 0.28, 0, 0, Math.PI * 2, true); }
+    } else if (G.shape === 'cone') {
+      ctx.moveTo(c.x - w / 2, c.y + h / 2); ctx.lineTo(c.x + w / 2, c.y + h / 2); ctx.lineTo(c.x + w * 0.08, c.y - h / 2); ctx.lineTo(c.x - w * 0.08, c.y - h / 2); ctx.closePath();
+    } else if (G.shape === 'hex') {
+      for (let i = 0; i < 6; i++) { const a = Math.PI / 3 * i; ctx.lineTo(c.x + w / 2 * Math.cos(a), c.y + h / 2 * Math.sin(a)); } ctx.closePath();
+    } else ctx.rect(c.x - w / 2, c.y - h / 2, w, h);
+    ctx.globalAlpha = 0.3; ctx.fillStyle = col; ctx.fill('evenodd'); ctx.globalAlpha = 1;
+    ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.stroke();
+    ctx.restore();
+    // resize grip at the top-right corner
+    const k = toS(pieceCorner()); ctx.fillStyle = css('--panel'); ctx.strokeStyle = col; ctx.lineWidth = 1.5;
+    ctx.fillRect(k.x - 4, k.y - 4, 8, 8); ctx.strokeRect(k.x - 4, k.y - 4, 8, 8);
+    text('game piece', { x: G.x, y: G.y + G.h / 2 }, col, 0, -6, 'center');
   }
   // Where the intake-angle handle sits: a fixed screen distance behind the target, along the arm direction.
   function angleTail() {
@@ -404,9 +514,11 @@
       add(over <= 0 ? 'pass' : 'fail', 'Stowed inside frame perimeter',
         over <= 0 ? `${f1(-over)}" of room inside the frame.` : `Sticks out ${f1(over)}" past the frame perimeter when stowed.`);
       const reach = R.maxX - E.frameFront;
-      add(reach <= E.extLimit ? 'pass' : 'fail', 'Extension limit',
-        `Furthest reach is ${f1(reach)}" past the frame perimeter (limit ${E.extLimit}").`);
-      add(R.maxY <= E.heightLimit ? 'pass' : 'fail', 'Height limit', `Highest point is ${f1(R.maxY)}" (limit ${E.heightLimit}").`);
+      const mg = E.margin || 0, lim = (v, max) => v > max ? 'fail' : v > max - mg ? 'warn' : 'pass';
+      const inMargin = (v, max) => v <= max && v > max - mg ? ` Inside the limit, but within your ${mg}" safety margin.` : '';
+      add(lim(reach, E.extLimit), 'Extension limit',
+        `Furthest reach is ${f1(reach)}" past the frame perimeter (limit ${E.extLimit}").${inMargin(reach, E.extLimit)}`);
+      add(lim(R.maxY, E.heightLimit), 'Height limit', `Highest point is ${f1(R.maxY)}" (limit ${E.heightLimit}").${inMargin(R.maxY, E.heightLimit)}`);
       add(R.bumperHitAt === null ? 'pass' : 'fail', 'Clears the bumper',
         R.bumperHitAt === null ? 'Links and roller miss the bumper through the whole motion.' : `Hits the bumper at θ = ${fmtTh(R.bumperHitAt)}. Try bending a link around it.`);
       if (R.railHitAt !== null) add('fail', 'Hits the frame rail', `A link or the roller passes through the drive frame rail (grey bar) at θ = ${fmtTh(R.railHitAt)}.`);
@@ -428,6 +540,10 @@
         add(Math.abs(off) <= S.solver.angleTol ? 'pass' : 'warn', 'Deployed intake angle',
           `Roller arm points ${f1(act)}° when deployed (asked for ${S.solver.angle}° ± ${S.solver.angleTol}°).`);
       }
+    }
+    if (S.solver.useStowPt && R.poses.length) {
+      const d = L.dist(R.poses[0].P, { x: S.solver.sx, y: S.solver.sy });
+      add(d <= 0.5 ? 'pass' : 'warn', 'Stows at the stowed point', `When stowed, the roller is ${f1(d)}" from the stowed point.`);
     }
     if (S.solver.useHandoff && R.poses.length) {
       const hd = L.pathDistance(R.poses, { x: S.solver.hx, y: S.solver.hy });
@@ -499,9 +615,12 @@
       { k: 'Z0', p: { x: S.solver.zx0, y: S.solver.zy0 } }, { k: 'Z1', p: { x: S.solver.zx1, y: S.solver.zy1 } });
     if (S.solver.show && S.solver.useAngle) h.push({ k: 'TA', p: angleTail() });
     if (S.solver.show && S.solver.useHandoff) h.push({ k: 'H', p: { x: S.solver.hx, y: S.solver.hy } });
+    if (S.solver.show && S.solver.useStowPt) h.push({ k: 'SP', p: { x: S.solver.sx, y: S.solver.sy } });
+    if (S.piece.show) h.push({ k: 'GR', p: pieceCorner() }, { k: 'GP', p: { x: S.piece.x, y: S.piece.y } });
     if (curPose) {
       h.push({ k: 'B', p: curPose.B }, { k: 'C', p: curPose.C }, { k: 'P', p: curPose.P });
-      for (const k of LINKS) { const [p0, p1] = L.linkEnds(S, curPose, k); h.push({ k: 'm:' + k, p: L.bendPoint(p0, p1, S.shapes[k]) }); }
+      for (const k of activeLinks()) { const [p0, p1] = L.linkEnds(S, curPose, k); h.push({ k: 'm:' + k, p: L.bendPoint(p0, p1, S.shapes[k]) }); }
+      if (L.hasOutline(S)) S.outline.pts.forEach((o, i) => h.push({ k: 'o:' + i, p: L.couplerToWorld(curPose, o.u, o.v) }));
     }
     return h;
   }
@@ -522,7 +641,7 @@
   });
   cv.addEventListener('pointermove', (e) => {
     const m = evPos(e);
-    if (!drag) { cv.style.cursor = hit(m.x, m.y) ? 'grab' : 'default'; return; }
+    if (!drag) { cv.style.cursor = hit(m.x, m.y) ? 'grab' : labelAt(m.x, m.y) ? 'text' : 'default'; return; }
     if (drag.pan) { view.ox = drag.ox + m.x - drag.x; view.oy = drag.oy + m.y - drag.y; draw(); return; }
     cv.style.cursor = 'grabbing';
     const w = toW(m.x, m.y), p = { x: snapV(w.x), y: snapV(w.y) };
@@ -532,6 +651,14 @@
     if (drag.k === 'T') { S.solver.tx = p.x; S.solver.ty = p.y; }
     else if (drag.k === 'TA') { S.solver.angle = Math.round(Math.atan2(S.solver.ty - w.y, S.solver.tx - w.x) / L.RAD); }
     else if (drag.k === 'H') { S.solver.hx = p.x; S.solver.hy = p.y; }
+    else if (drag.k === 'SP') { S.solver.sx = p.x; S.solver.sy = p.y; }
+    else if (drag.k === 'GP') { S.piece.x = p.x; S.piece.y = p.y; }
+    else if (drag.k === 'GR') { // resize from the top-right corner, keeping the bottom-left corner where it is
+      const G = S.piece, x0 = G.x - G.w / 2, y0 = G.y - G.h / 2;
+      let w = Math.max(0.5, p.x - x0), h = Math.max(0.5, p.y - y0);
+      if (ROUND.includes(G.shape)) w = h = Math.max(w, h);
+      G.w = w; G.h = h; G.x = x0 + w / 2; G.y = y0 + h / 2;
+    }
     else if (drag.k === 'Z0') { S.solver.zx0 = p.x; S.solver.zy0 = p.y; }
     else if (drag.k === 'Z1') { S.solver.zx1 = p.x; S.solver.zy1 = p.y; }
     else if (drag.k === 'A') {
@@ -544,15 +671,21 @@
         const c = L.dist(p, q.C); if (c < 0.25) return;
         S.D = p; S.c = c; S.branch = L.branchOf(p, q.B, q.C);
       } else S.D = p;
+    } else if (drag.k.startsWith('o:') && q) { // plate corner
+      const cc = L.couplerCoords(q.B, q.C, p); S.outline.pts[+drag.k.slice(2)] = { u: cc.pu, v: cc.pv };
     } else if (drag.k === 'B' && q) {
+      const keep = plateWorld(q);
       const a = L.dist(S.A, p), b = L.dist(p, q.C); if (a < 0.25 || b < 0.25) return;
       const cc = L.couplerCoords(p, q.C, q.P); // roller stays put
       S.a = a; S.b = b; S.branch = L.branchOf(S.D, p, q.C); S.pu = cc.pu; S.pv = S.barMode ? 0 : cc.pv;
       shiftTh(wrap(angTo(S.A, p) - S.th));
+      replate(keep, p, q.C);
     } else if (drag.k === 'C' && q) {
       const b = L.dist(q.B, p), c = L.dist(S.D, p); if (b < 0.25 || c < 0.25) return;
+      const keep = plateWorld(q);
       S.b = b; S.c = c; S.branch = L.branchOf(S.D, q.B, p);
       const cc = L.couplerCoords(q.B, p, q.P); S.pu = cc.pu; S.pv = S.barMode ? 0 : cc.pv;
+      replate(keep, q.B, p);
     } else if (drag.k === 'P' && q) {
       const cc = L.couplerCoords(q.B, q.C, p); S.pu = snapV(cc.pu); S.pv = S.barMode ? 0 : snapV(cc.pv);
     } else if (drag.k.startsWith('m:') && q) {
@@ -561,12 +694,53 @@
     }
     update(false);
   });
+  // Keep a custom plate where it is in the world while a joint moves across it.
+  const plateWorld = (q) => L.hasOutline(S) ? S.outline.pts.map(o => L.couplerToWorld(q, o.u, o.v)) : null;
+  function replate(world, B, C) {
+    if (!world) return;
+    S.outline.pts = world.map(w => { const cc = L.couplerCoords(B, C, w); return { u: cc.pu, v: cc.pv }; });
+  }
   const endDrag = () => { drag = null; cv.style.cursor = 'default'; };
   cv.addEventListener('pointerup', endDrag); cv.addEventListener('pointercancel', endDrag);
   cv.addEventListener('dblclick', (e) => {
     const m = evPos(e), k = hit(m.x, m.y);
-    if (k && k.startsWith('m:')) { snapshot(); S.shapes[k.slice(2)].v = 0; S.shapes[k.slice(2)].u = 0.5; update(false); }
+    if (k && k.startsWith('m:')) { snapshot(); S.shapes[k.slice(2)].v = 0; S.shapes[k.slice(2)].u = 0.5; update(false); return; }
+    if (k && k.startsWith('o:')) { // remove a plate corner (a plate needs at least 3)
+      if (S.outline.pts.length <= 3) return toast('A plate needs at least 3 corners');
+      snapshot(); S.outline.pts.splice(+k.slice(2), 1); update(false); return;
+    }
+    if (!k && L.hasOutline(S) && curPose) { // double-click near a plate edge: add a corner there
+      const pts = S.outline.pts.map(o => toS(L.couplerToWorld(curPose, o.u, o.v)));
+      let best = -1, bd = 8;
+      for (let i = 0; i < pts.length; i++) { const d = L.segDist(pts[i], pts[(i + 1) % pts.length], m); if (d < bd) { bd = d; best = i; } }
+      if (best >= 0) {
+        const w = toW(m.x, m.y), cc = L.couplerCoords(curPose.B, curPose.C, { x: snapV(w.x), y: snapV(w.y) });
+        snapshot(); S.outline.pts.splice(best + 1, 0, { u: cc.pu, v: cc.pv }); update(false); return;
+      }
+    }
+    if (!k) { const b = labelAt(m.x, m.y); if (b) openLabelEditor(b); }
   });
+  // Inline editor that pops up over a double-clicked limit label. Enter or clicking away saves, Esc cancels.
+  const LABEL_NAMES = { 'env.extLimit': 'Max extension', 'env.heightLimit': 'Max height', 'env.margin': 'Safety margin' };
+  function openLabelEditor(b) {
+    const old = document.getElementById('labelEdit'); if (old) old.remove();
+    const box = document.createElement('div'); box.id = 'labelEdit';
+    box.style.left = Math.max(4, Math.min(W - 170, b.x - 4)) + 'px'; box.style.top = Math.max(4, b.y - 6) + 'px';
+    box.innerHTML = `<span>${LABEL_NAMES[b.path]}</span><input type="number" step="0.25"><span>in</span>`;
+    const inp = box.querySelector('input'); inp.value = getP(b.path);
+    cv.parentElement.appendChild(box); inp.focus(); inp.select();
+    let done = false;
+    const close = (save) => {
+      if (done) return; done = true;
+      const v = parseFloat(inp.value);
+      if (save && isFinite(v) && (b.path === 'env.margin' ? v >= 0 : v > 0) && v !== getP(b.path)) {
+        snapshot(); setP(b.path, v); update(false);
+      }
+      box.remove();
+    };
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') close(true); else if (e.key === 'Escape') close(false); e.stopPropagation(); });
+    inp.addEventListener('blur', () => close(true));
+  }
   cv.addEventListener('wheel', (e) => {
     e.preventDefault(); const m = evPos(e), w = toW(m.x, m.y);
     view.scale *= Math.exp(-e.deltaY * 0.0015); view.scale = Math.max(2, Math.min(80, view.scale));
@@ -656,6 +830,9 @@
     const valid = (o) => o && o.A && o.D && isFinite(o.a) && o.env && o.load;
     const merge = (o) => { const s = Object.assign(clone(EXAMPLE), o); s.shapes = Object.assign(clone(EXAMPLE.shapes), o.shapes || {}); s.ext = Object.assign(clone(EXAMPLE.ext), o.ext || {});
       s.solver = Object.assign(clone(EXAMPLE.solver), o.solver || {});
+      s.env = Object.assign(clone(EXAMPLE.env), o.env || {});
+      s.piece = Object.assign(clone(EXAMPLE.piece), o.piece || {});
+      s.outline = Object.assign(clone(EXAMPLE.outline), o.outline || {});
       if (o.solver && o.solver.bends === false && !o.solver.bendMode) s.solver.bendMode = 'off';
       return s; };
     try {
@@ -670,9 +847,25 @@
   // ---------- collapsible linkage panel ----------
   function setLeft(open) {
     document.querySelector('.app').classList.toggle('left-collapsed', !open);
+    if (window.__placeAnimate) window.__placeAnimate();
     try { localStorage.setItem('fourbar-left-open', open ? '1' : '0'); } catch (e) {}
   }
   $('collapseLeft').addEventListener('click', () => setLeft(false));
+  // ---------- layout: where the Animate button lives ----------
+  function placeAnimate(where) {
+    if (!(where in { right: 1, left: 1, canvas: 1 })) where = 'right';
+    $('animPlace').value = where;
+    try { localStorage.setItem('fourbar-anim-place', where); } catch (e) {}
+    // while the left panel is hidden, a left-panel button would vanish, so float it on the drawing instead
+    const shown = where === 'left' && document.querySelector('.app').classList.contains('left-collapsed') ? 'canvas' : where;
+    $({ right: 'slotRight', left: 'slotLeft', canvas: 'slotCanvas' }[shown]).appendChild($('animate'));
+  }
+  window.__placeAnimate = () => placeAnimate($('animPlace').value);
+  $('animPlace').addEventListener('change', (e) => placeAnimate(e.target.value));
+  try { placeAnimate(localStorage.getItem('fourbar-anim-place') || 'right'); } catch (e) { placeAnimate('right'); }
+  // remember whether the auto-solve target/zone box is expanded
+  try { if (localStorage.getItem('fourbar-solve-group') === '0') $('solveGroup').open = false; } catch (e) {}
+  $('solveGroup').addEventListener('toggle', () => { try { localStorage.setItem('fourbar-solve-group', $('solveGroup').open ? '1' : '0'); } catch (e) {} });
   $('expandLeft').addEventListener('click', () => setLeft(true));
   try { if (localStorage.getItem('fourbar-left-open') === '0') setLeft(false); } catch (e) {}
   if (window.matchMedia) window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { draw(); drawTorque(); });
@@ -680,7 +873,20 @@
   let solveRun = null, solveList = [];
   $('prefer').addEventListener('change', (e) => { S.solver.prefer = e.target.value; saveState(); });
   $('bendMode').addEventListener('change', (e) => { S.solver.bendMode = e.target.value; saveState(); });
+  $('plateMode').addEventListener('change', (e) => { S.solver.plateMode = e.target.value; saveState(); });
   $('useAngle').addEventListener('change', (e) => { snapshot(); S.solver.useAngle = e.target.checked; if (e.target.checked) S.solver.show = true; update(false); });
+  $('pieceShow').addEventListener('change', (e) => { snapshot(); S.piece.show = e.target.checked; if (e.target.checked) $('pieceGroup').open = true; update(false); });
+  $('pieceShape').addEventListener('change', (e) => {
+    snapshot(); const G = S.piece; G.shape = e.target.value; G.show = true;
+    if (ROUND.includes(G.shape)) { const bottom = G.y - G.h / 2, d = Math.max(G.w, G.h); G.w = G.h = d; G.y = bottom + d / 2; }
+    update(false);
+  });
+  $('pieceToRoller').onclick = () => { // sit the piece on the carpet just touching the deployed roller
+    const q = L.solve(S, S.thDeploy); if (!q) return toast("Current design doesn't reach its deployed angle");
+    snapshot(); const G = S.piece; G.show = true; G.y = G.h / 2; G.x = q.P.x + S.rollerD / 2 + G.w / 2;
+    update(false);
+  };
+  $('useStowPt').addEventListener('change', (e) => { snapshot(); S.solver.useStowPt = e.target.checked; if (e.target.checked) S.solver.show = true; update(false); });
   $('useHandoff').addEventListener('change', (e) => { snapshot(); S.solver.useHandoff = e.target.checked; if (e.target.checked) S.solver.show = true; update(false); });
   $('showSolve').addEventListener('change', (e) => { S.solver.show = e.target.checked; saveState(); draw(); });
   $('targetFromDesign').onclick = () => {
@@ -688,21 +894,54 @@
     snapshot(); S.solver.tx = Math.round(q.P.x * 100) / 100; S.solver.ty = Math.round(q.P.y * 100) / 100;
     S.solver.show = true; update(false);
   };
-  $('solveBtn').onclick = () => { if (solveRun) finishSolve(); else startSolve(); };
-  const SOLVE_LIMIT = 40000, KEEP = 8;
+  // A quick second click (or a double-click) used to stop the search the moment it started, leaving no results.
+  // Ignore Stop for the first moment of a run so that can't happen.
+  let solveStarted = 0;
+  $('solveBtn').onclick = () => {
+    if (!solveRun) return startSolve();
+    if (performance.now() - solveStarted < 800) return;
+    finishSolve(false, true);
+  };
+  const SOLVE_LIMIT = 40000, KEEP = 8, MAX_ROUNDS = 3;
+  // Each search is random, so tight settings can come up empty by chance. Rather than giving up, keep
+  // searching (up to MAX_ROUNDS x 40,000 tries) until something is found.
+  let solveRound = { n: 1, prevTried: 0 };
   // Web Workers need the page served over http(s); opened straight from disk we fall back to the main thread.
   let workersOK = typeof Worker !== 'undefined' && location.protocol !== 'file:';
   const showProgress = (sv) => {
-    $('solveStatus').textContent = `Tried ${sv.tried.toLocaleString()} linkages · ${sv.valid.toLocaleString()} pass every check${sv.repaired ? ` (${sv.repaired.toLocaleString()} thanks to curved links)` : ''}`;
+    $('solveStatus').textContent = `${solveRound.n > 1 && !sv.results.length ? 'Nothing yet, searching more… ' : ''}Tried ${(solveRound.prevTried + sv.tried).toLocaleString()} linkages · ${sv.valid.toLocaleString()} ${$('solveWarn').style.display === 'block' ? 'pass the other checks' : 'pass every check'}${sv.repaired ? ` (${sv.repaired.toLocaleString()} thanks to curved links)` : ''}`;
   };
-  function startSolve() {
-    stopAnim();
+  // Warn (but still search) when the target's roller is already past a limit or inside the safety margin.
+  function solveWarning() {
+    const E = S.env, lm = L.solverLimits(S, E, { x: S.solver.tx, y: S.solver.ty }), out = [];
+    const one = (over, val, hard, name) => {
+      if (over <= 1e-9) return;
+      out.push(val > hard
+        ? `The target puts the roller ${f1(val - hard)}" past the ${name} limit. Designs will still be found, but they will break that rule.`
+        : `The target is inside your ${lm.margin}" safety margin for ${name}. Designs will still be found, but they won't keep the full margin.`);
+    };
+    one(lm.extOver, lm.reach, E.extLimit, 'extension');
+    one(lm.heightOver, lm.top, E.heightLimit, 'height');
+    if (S.solver.useStowPt) { // the stowed roller must fit inside the frame, above the rail, under the height limit
+      const r = S.rollerD / 2, sx = S.solver.sx, sy = S.solver.sy;
+      if (sx + r > E.frameFront - 0.25) out.push(`The stowed point puts the roller outside the frame perimeter, so no design can stow there. Move it at least ${f1(sx + r - E.frameFront + 0.25)}" back.`);
+      else if (sy - r < 3.25) out.push('The stowed point puts the roller into the frame rail. Move it up.');
+      else if (sy + r > E.heightLimit - (E.margin || 0)) out.push('The stowed point is above the height limit (or inside its safety margin), so no design can stow there.');
+    }
+    const el = $('solveWarn'); el.textContent = out.map(s => '⚠ ' + s).join('\n'); el.style.display = out.length ? 'block' : 'none';
+  }
+  function startSolve(round) {
+    if (!round) solveRound = { n: 1, prevTried: 0 };
+    solveStarted = performance.now();
+    stopAnim(); solveWarning();
     const Z = S.solver;
     const opts = {
       target: { x: Z.tx, y: Z.ty }, zone: { x0: Z.zx0, x1: Z.zx1, y0: Z.zy0, y1: Z.zy1 },
       minMu: Z.minMu, prefer: Z.prefer, load: S.load, keep: KEEP, bendMode: Z.bendMode || 'needed',
       angle: Z.useAngle ? Z.angle : null, angleTol: Z.angleTol,
       handoff: Z.useHandoff ? { x: Z.hx, y: Z.hy, tol: Z.htol } : null,
+      stowPoint: Z.useStowPt ? { x: Z.sx, y: Z.sy } : null,
+      plateMode: Z.plateMode || 'keep',
     };
     $('solveBtn').textContent = '■ Stop';
     if (workersOK) startWorkers(clone(S), clone(S.env), opts); else startMainThread(clone(S), opts);
@@ -753,16 +992,22 @@
     };
     setTimeout(tick, 0);
   }
-  function finishSolve(silent) {
+  function finishSolve(silent, stopped) {
     if (!solveRun) return;
     const sv = solveRun.sv; solveRun.live = false;
     for (const w of solveRun.workers) w.terminate();
     solveRun = null;
     if (silent) return;
+    const total = solveRound.prevTried + sv.tried;
+    if (!stopped && !sv.results.length && solveRound.n < MAX_ROUNDS) { // came up empty: search again automatically
+      solveRound = { n: solveRound.n + 1, prevTried: total };
+      return startSolve(solveRound.n);
+    }
     $('solveBtn').textContent = 'Find designs';
-    if (!sv.results.length) $('solveStatus').textContent =
-      `No designs found in ${sv.tried.toLocaleString()} tries. Try a bigger pivot zone, a target closer to the frame, or a lower min transmission.`;
-    else $('solveStatus').textContent += ' — click one to use it.';
+    if (!sv.results.length) $('solveStatus').textContent = stopped
+      ? `Stopped after ${total.toLocaleString()} tries, before any design passed. Press Find designs to search again.`
+      : `No designs found in ${total.toLocaleString()} tries. Try a bigger pivot zone, a target closer to the frame, a lower min transmission, or wider tolerances.`;
+    else $('solveStatus').textContent += stopped ? ' — stopped early; click one to use it.' : ' — click one to use it.';
   }
   function extraStats(r) {
     const out = [], last = r.R.poses[r.R.poses.length - 1];
@@ -783,7 +1028,7 @@
     const r = solveList[+card.dataset.i]; if (!r) return;
     snapshot();
     const p = clone(r.p);
-    for (const k of ['A', 'D', 'a', 'b', 'c', 'pu', 'pv', 'branch', 'thStow', 'thDeploy', 'shapes', 'ext']) S[k] = p[k];
+    for (const k of ['A', 'D', 'a', 'b', 'c', 'pu', 'pv', 'branch', 'thStow', 'thDeploy', 'shapes', 'ext', 'outline']) if (p[k] !== undefined) S[k] = p[k];
     S.th = S.thStow;
     $('solveResults').querySelectorAll('.card').forEach(c => c.classList.toggle('active', c === card));
     update(true); toast('Design applied — Animate to see it fold');
@@ -810,7 +1055,10 @@
       g.globalAlpha = al;
       const sh = L.linkShapes(r.p, q);
       seg(sh.input, css('--input'), 2); seg(sh.follower, css('--follower'), 2);
-      seg(sh.coupler, css('--coupler'), 2); seg(sh.arm, css('--coupler'), 1.5);
+      if (sh.coupler) seg(sh.coupler, css('--coupler'), 2);
+      if (sh.arm) seg(sh.arm, css('--coupler'), 1.5);
+      if (sh.outline) seg(sh.outline, css('--coupler'), 1.5);
+      for (const k of ['inputBack', 'followerBack']) if (sh[k]) seg(sh[k], css(k === 'inputBack' ? '--input' : '--follower'), 2);
       const [px, py] = P(q.P); g.strokeStyle = css('--coupler'); g.lineWidth = 1.5;
       g.beginPath(); g.arc(px, py, Math.max(2, S.rollerD / 2 * sc), 0, Math.PI * 2); g.stroke();
       g.globalAlpha = 1;

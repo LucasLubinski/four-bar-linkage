@@ -10,7 +10,7 @@
     --grid: #eceff3; --grid2: #d9dee5; --accent: #2563eb; --accent-soft: rgba(37,99,235,.14);
     --input: #e8590c; --coupler: #2563eb; --follower: #0d9488; --ground: #6b7280;
     --bumper: #dc2626; --bumper-soft: rgba(220,38,38,.18); --frame: #4b5563; --limit: #b45309;
-    --pass: #15803d; --warn: #b45309; --fail: #dc2626; --info: #2563eb;
+    --pass: #15803d; --warn: #b45309; --fail: #dc2626; --info: #2563eb; --stow: #7c3aed; --piece: #d97706;
   }
   @media (prefers-color-scheme: dark) {
     :root {
@@ -18,7 +18,7 @@
       --grid: #1b2028; --grid2: #262d37; --accent: #60a5fa; --accent-soft: rgba(96,165,250,.18);
       --input: #fb923c; --coupler: #60a5fa; --follower: #2dd4bf; --ground: #9ca3af;
       --bumper: #f87171; --bumper-soft: rgba(248,113,113,.2); --frame: #9ca3af; --limit: #fbbf24;
-      --pass: #4ade80; --warn: #fbbf24; --fail: #f87171; --info: #60a5fa;
+      --pass: #4ade80; --warn: #fbbf24; --fail: #f87171; --info: #60a5fa; --stow: #a78bfa; --piece: #fbbf24;
     }
   }
   * { box-sizing: border-box; }
@@ -88,9 +88,29 @@
     background: transparent; color: var(--muted); font: italic 600 11px/15px Georgia, serif; text-transform: none; letter-spacing: 0;
     cursor: help; vertical-align: 1px; flex: none; }
   button.info:hover, button.info.on { border-color: var(--accent); color: var(--accent); }
-  #pop { position: fixed; z-index: 50; max-width: 280px; display: none; background: var(--panel); color: var(--ink);
+  #pop { position: fixed; z-index: 50; max-width: 296px; display: none; background: var(--panel); color: var(--ink);
     border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 12px; line-height: 1.45;
     box-shadow: 0 6px 24px rgba(0,0,0,.18); }
+  #labelEdit { position: absolute; z-index: 6; display: flex; align-items: center; gap: 5px; padding: 4px 6px;
+    background: var(--panel); border: 1px solid var(--limit); border-radius: 6px; box-shadow: 0 4px 16px rgba(0,0,0,.2);
+    font-size: 12px; color: var(--muted); }
+  #labelEdit input { width: 64px; }
+  #pop canvas.demo { display: block; margin: 0 0 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
+  .warnbox { white-space: pre-line; color: var(--warn); border: 1px solid var(--warn); border-radius: 6px; padding: 6px 8px;
+    margin: 6px 0; font-size: 12px; background: color-mix(in srgb, var(--warn) 10%, transparent); }
+  details.group { border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; margin: 6px 0; }
+  details.group > summary { color: var(--ink); font-weight: 600; font-size: 12px; padding: 2px 0; }
+  details.group[open] > summary { margin-bottom: 6px; }
+  button.big { display: block; width: 100%; padding: 8px 10px; font-size: 14px; font-weight: 600; margin: 0 0 6px; }
+  /* the Animate button stays visible while its panel scrolls */
+  .pinbar { position: sticky; top: -12px; z-index: 4; background: var(--panel); margin: -12px -14px 6px; padding: 12px 14px 6px;
+    border-bottom: 1px solid var(--line); }
+  .pinbar:empty { display: none; }
+  .pinbar button.big { margin: 0; }
+  .canvasSlot { position: absolute; right: 12px; bottom: 30px; z-index: 5; }
+  .canvasSlot button.big { width: auto; padding: 8px 18px; box-shadow: 0 4px 14px rgba(0,0,0,.25); }
+  .shaperow.off, .grid2.off, #outlineTools.off { opacity: .4; }
+  aside { scrollbar-gutter: stable; } /* a scrollbar appearing never squeezes the panel sideways */
   .toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--bg);
     padding: 6px 12px; border-radius: 6px; opacity: 0; transition: opacity .2s; pointer-events: none; }
   @media (max-width: 1100px) {
@@ -103,6 +123,7 @@
 <body>
 <div class="app">
   <aside class="left">
+    <div class="pinbar" id="slotLeft"></div>
     <div class="sidehead">
       <span>Linkage setup</span>
       <button id="collapseLeft" class="edgebtn" title="Hide this panel" aria-label="Hide linkage panel">«</button>
@@ -126,10 +147,39 @@
       <label><input type="checkbox" id="plate"> Coupler plate</label>
     </div>
     <div class="row"><button id="straightAll">Straighten all</button></div>
+    <div class="row"><label><input type="checkbox" id="outlineOn"> Custom coupler plate</label><button type="button" class="info" aria-label="More info" data-demo="outline" data-info="For intakes where the arms bolt to the middle of a big side plate, like many real FRC designs. Turn this on to draw the coupler as a plate of any shape: B, C and the roller can sit anywhere on it, and the plate can run past both joints. Drag the blue corner dots to shape it, double-click an edge to add a corner, and double-click a corner to remove it. Dragging B or C moves the joint within the plate, and the plate stays put. The whole plate is checked against the bumper, frame rail, carpet and limits, and auto-solve keeps the plate exactly as drawn (it only searches for the pivots and arm lengths).">i</button></div>
+    <div id="outlineTools">
+      <p class="note" style="margin-top:0">Drag the blue corner dots to shape the plate. Double-click an edge to add a corner, or a corner to remove it.</p>
+      <div class="row"><button id="outlineReset">Reset outline around B, C and roller</button></div>
+    </div>
 
     <h2>Robot &amp; rules</h2>
     <div class="grid2" id="envFields"></div>
     <p class="note">Defaults are placeholders. Check this season's Game Manual for the real extension, height and bumper rules.</p>
+
+    <details class="group" id="layoutGroup">
+      <summary>Layout</summary>
+      <div class="row"><label>Animate button <select id="animPlace">
+        <option value="right">Right panel (top)</option>
+        <option value="left">Left panel (top)</option>
+        <option value="canvas">On the drawing</option>
+      </select></label></div>
+      <p class="note" style="margin:0">Wherever it goes, it stays put while the panels scroll.</p>
+    </details>
+    <details class="group" id="pieceGroup">
+      <summary>Game piece</summary>
+      <div class="row"><label><input type="checkbox" id="pieceShow"> Show game piece</label><button type="button" class="info" aria-label="More info" data-demo="piece" data-info="Draw this season&#x27;s game piece on the field so you can check the roller actually meets it. Pick a shape and type its size, or drag it on the drawing: grab the middle to move it, and the small square at its top-right corner to resize it. Balls, rings and hexagons stay round; boxes and cones can be any width and height. Side view, like everything else here.">i</button></div>
+      <div class="row"><label>Shape <select id="pieceShape">
+        <option value="ball">Ball</option>
+        <option value="cube">Cube</option>
+        <option value="box">Box / rectangle</option>
+        <option value="cone">Cone</option>
+        <option value="ring">Ring (standing up)</option>
+        <option value="hex">Hexagon</option>
+      </select></label></div>
+      <div class="grid2" id="pieceFields"></div>
+      <div class="row"><button id="pieceToRoller">Put it in front of the deployed roller</button></div>
+    </details>
 
     <h2>Load</h2>
     <div class="grid2" id="loadFields"></div>
@@ -140,11 +190,12 @@
     <canvas id="view"></canvas>
     <div class="hud" id="hud"></div>
     <div class="err" id="err"></div>
-    <div class="hint">Drag the dots: A, D = robot pivots · B, C = link joints · P = intake roller · ◆ = bend a link. Scroll to zoom, drag empty space to pan. Ctrl+Z undoes.</div>
+    <div class="canvasSlot" id="slotCanvas"></div>
+    <div class="hint">Drag the dots: A, D = robot pivots · B, C = link joints · P = intake roller · ◆ = bend a link. Double-click a limit label to edit it. Scroll to zoom, drag empty space to pan. Ctrl+Z undoes.</div>
   </main>
 
   <aside class="right">
-    <h1>4-Bar Intake Visualizer</h1>
+    <div class="pinbar" id="slotRight"><button id="animate" class="primary big">▶ Animate</button></div>
     <div class="sub">Side view, inches. Robot faces right; the dashed line at x = 0 is the frame perimeter.</div>
 
     <h2>Pose</h2>
@@ -158,7 +209,6 @@
     <div class="row">
       <button id="goStow">Go to stowed</button>
       <button id="goDeploy">Go to deployed</button>
-      <button id="animate" class="primary">▶ Animate</button>
     </div>
     <div class="row">
       <button id="flip" title="The same links can usually connect two ways (assembly modes)">Flip assembly</button>
@@ -170,13 +220,18 @@
     </div>
     <div class="grid2" id="poseFields"></div>
 
-    <h2>Auto-solve <button type="button" class="info" aria-label="More info" data-info="Auto-solve searches tens of thousands of random four-bar linkages for you. Each one is built so the roller lands exactly on the target when deployed. It then folds the linkage back until everything fits inside the frame perimeter, and runs every check (bumper, frame rail, floor, extension and height limits, transmission angle). Only designs that pass everything are shown.">i</button></h2>
+    <h2>Auto-solve <button type="button" class="info" aria-label="More info" data-demo="auto" data-info="Auto-solve searches tens of thousands of random four-bar linkages for you. Each one is built so the roller lands exactly on the target when deployed. It then folds the linkage back until everything fits inside the frame perimeter, and runs every check (bumper, frame rail, floor, extension and height limits, transmission angle). Only designs that pass everything are shown.">i</button></h2>
     <p class="note" style="margin-top:0">Drag the <b>⊕ target</b> to where the roller should be when deployed, and the corners of the <b>green zone</b> to where pivots A and D may mount. Press <b>i</b> buttons for details.</p>
-    <div class="grid2" id="solveFields"></div>
-    <div class="row"><label><input type="checkbox" id="useAngle"> Set deployed intake angle</label><button type="button" class="info" aria-label="More info" data-info="Also control which way the intake points when deployed, for example so the game piece feeds in at the right angle. The angle is the direction of the roller arm, from the joint it hangs off (C, or B) to the roller: 0° points straight forward, -45° forward and down, -90° straight down. Drag the green handle on the line behind the target to set it.">i</button></div>
+    <details class="group" id="solveGroup" open>
+      <summary>Target, pivot zone &amp; min transmission</summary>
+      <div class="grid2" id="solveFields"></div>
+    </details>
+    <div class="row"><label><input type="checkbox" id="useAngle"> Set deployed intake angle</label><button type="button" class="info" aria-label="More info" data-demo="angle" data-info="Also control which way the intake points when deployed, for example so the game piece feeds in at the right angle. The angle is the direction of the roller arm, from the joint it hangs off (C, or B) to the roller: 0° points straight forward, -45° forward and down, -90° straight down. Drag the green handle on the line behind the target to set it.">i</button></div>
     <div class="grid2" id="angleFields"></div>
-    <div class="row"><label><input type="checkbox" id="useHandoff"> Pass through a handoff point</label><button type="button" class="info" aria-label="More info" data-info="Make the roller pass through a second point on its way in, such as where it hands the game piece to the indexer or shooter. The solver uses two-position synthesis: it places pivots A and D so the linkage can hold the roller at both the target and the handoff point. Drag the amber circle on the drawing to move it.">i</button></div>
+    <div class="row"><label><input type="checkbox" id="useHandoff"> Pass through a handoff point</label><button type="button" class="info" aria-label="More info" data-demo="handoff" data-info="Make the roller pass through a second point on its way in, such as where it hands the game piece to the indexer or shooter. The solver uses two-position synthesis: it places pivots A and D so the linkage can hold the roller at both the target and the handoff point. Drag the amber circle on the drawing to move it.">i</button></div>
     <div class="grid2" id="handoffFields"></div>
+    <div class="row"><label><input type="checkbox" id="useStowPt"> Set a stowed point</label><button type="button" class="info" aria-label="More info" data-demo="stowPoint" data-info="Pick where the roller should be when the intake is folded up, as well as where it should be deployed (the target). The solver then builds linkages that move the roller exactly from the stowed point to the target. It uses two-position synthesis: it rotates the deployed coupler so the roller sits on the stowed point, then puts pivots A and D on the perpendicular bisectors of each joint&#x27;s two positions. The stowed pose still has to fit inside the frame. Drag the purple square on the drawing to move it.">i</button></div>
+    <div class="grid2" id="stowFields"></div>
     <div class="row">
       <label>Prefer <select id="prefer">
         <option value="balanced">Balanced</option>
@@ -184,26 +239,34 @@
         <option value="vertical">Folds upright (thin, beside the bumper)</option>
         <option value="torque">Lowest torque</option>
         <option value="transmission">Smoothest motion</option>
-      </select></label><button type="button" class="info" aria-label="More info" data-info="How to rank the designs that pass. Balanced: a mix of smooth motion, short swing, low height and low torque. Shortest when stowed: lowest folded height. Folds upright: thinnest front-to-back, bars standing nearly vertical right behind the bumper. Lowest torque: easiest for the motor to hold against gravity. Smoothest motion: best transmission angle, least chance of binding.">i</button>
+      </select></label><button type="button" class="info" aria-label="More info" data-demo="prefer" data-info="How to rank the designs that pass. Balanced: a mix of smooth motion, short swing, low height and low torque. Shortest when stowed: lowest folded height. Folds upright: thinnest front-to-back, bars standing nearly vertical right behind the bumper. Lowest torque: easiest for the motor to hold against gravity. Smoothest motion: best transmission angle, least chance of binding.">i</button>
     </div>
     <div class="row">
       <label>Curved links <select id="bendMode">
         <option value="needed">Where needed (mix)</option>
         <option value="pair">Both arms curved</option>
         <option value="off">Straight only</option>
-      </select></label><button type="button" class="info" aria-label="More info" data-info="Curving a bar never changes how the linkage moves (that only depends on the pivot positions), but it changes what the bar hits. Where needed: if a straight bar would hit the bumper, frame rail or floor, try curving the input, the follower, or both, and list each working option. Both arms curved: every result has the input and follower curved together, like a pair of matching bent arms. Straight only: no curves, simplest to build.">i</button>
+      </select></label><button type="button" class="info" aria-label="More info" data-demo="bends" data-info="Curving a bar never changes how the linkage moves (that only depends on the pivot positions), but it changes what the bar hits. Where needed: if a straight bar would hit the bumper, frame rail or floor, try curving the input, the follower, or both, and list each working option. Both arms curved: every result has the input and follower curved together, like a pair of matching bent arms. Straight only: no curves, simplest to build.">i</button>
     </div>
     <div class="row">
-      <label><input type="checkbox" id="showSolve"> Show target</label><button type="button" class="info" aria-label="More info" data-info="Shows or hides the green target circle and pivot-zone box on the drawing (and their drag handles). Turn it off when you just want to look at your design.">i</button>
+      <label><input type="checkbox" id="showSolve"> Show target</label><button type="button" class="info" aria-label="More info" data-demo="show" data-info="Shows or hides the green target circle and pivot-zone box on the drawing (and their drag handles). Turn it off when you just want to look at your design.">i</button>
     </div>
     <div class="row">
-      <button id="targetFromDesign">Target = current deployed</button><button type="button" class="info" aria-label="More info" data-info="Moves the target to wherever your current design&#x27;s roller is when deployed. Handy for asking: what other linkages reach the same spot?">i</button>
+      <button id="targetFromDesign">Target = current deployed</button><button type="button" class="info" aria-label="More info" data-demo="fromDesign" data-info="Moves the target to wherever your current design&#x27;s roller is when deployed. Handy for asking: what other linkages reach the same spot?">i</button>
     </div>
     <div class="row">
-      <button id="solveBtn" class="primary">Find designs</button><button type="button" class="info" aria-label="More info" data-info="Runs the search (about 40,000 linkages, a few seconds). Results appear as it goes; press Stop any time. Click a result to load it into the editor, then Animate it or keep tweaking. Ctrl+Z takes you back to your previous design.">i</button>
+      <button id="solveBtn" class="primary">Find designs</button><button type="button" class="info" aria-label="More info" data-demo="find" data-info="Runs the search (about 40,000 linkages, a few seconds). Results appear as it goes; press Stop any time. Click a result to load it into the editor, then Animate it or keep tweaking. Ctrl+Z takes you back to your previous design.">i</button>
+    </div>
+    <div class="warnbox" id="solveWarn" style="display:none"></div>
+    <div class="row" id="plateNote">
+      <label>Coupler plate <select id="plateMode">
+        <option value="keep">Keep as drawn</option>
+        <option value="joints">Move the joints on it</option>
+        <option value="reshape">Redesign the plate</option>
+      </select></label><span class="note" id="plateHint">Turn on Custom coupler plate (Link shapes) to use this.</span><button type="button" class="info" aria-label="More info" data-demo="outline" data-info="How auto-solve treats your custom coupler plate. Keep as drawn: the plate, joints B and C, and the roller stay exactly where you put them; only the pivots and arm lengths are searched. Move the joints: the plate&#x27;s shape and the roller&#x27;s spot on it stay the same, but the solver picks where B and C bolt onto the plate (anywhere inside it, at least 0.5&quot; from the edge). Redesign the plate: the solver designs the linkage freely and draws a new plate around each design&#x27;s joints and roller. Click a result to load it, plate and all.">i</button>
     </div>
     <div class="note" id="solveStatus"></div>
-    <div class="note" id="resultsHead" style="display:none;margin-top:6px">Results <button type="button" class="info" aria-label="More info" data-info="Each card shows the folded pose (faded) and deployed pose (solid). Swing: how far the input link rotates between stowed and deployed. Transm.: worst transmission angle over the motion (higher is smoother, aim for 40 degrees or more). Tall x deep: size of the folded intake. Lean: how far the bars tilt from vertical when folded. in-lb: peak torque at the input pivot to hold the intake up. Curved: which bars are bent.">i</button></div>
+    <div class="note" id="resultsHead" style="display:none;margin-top:6px">Results <button type="button" class="info" aria-label="More info" data-demo="results" data-info="Each card shows the folded pose (faded) and deployed pose (solid). Swing: how far the input link rotates between stowed and deployed. Transm.: worst transmission angle over the motion (higher is smoother, aim for 40 degrees or more). Tall x deep: size of the folded intake. Lean: how far the bars tilt from vertical when folded. in-lb: peak torque at the input pivot to hold the intake up. Curved: which bars are bent.">i</button></div>
     <div class="results" id="solveResults"></div>
 
     <h2>Checks</h2>
@@ -244,6 +307,7 @@
 <div id="pop" role="tooltip"></div>
 
 <script src="linkage.js"></script>
+<script src="demos.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

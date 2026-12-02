@@ -87,22 +87,61 @@
     }
     return out;
   }
+  // A custom coupler plate: outline corners stored in the coupler frame (u along B->C, v to the left, like pu/pv).
+  const hasOutline = (p) => !!(p.outline && p.outline.on && p.outline.pts && p.outline.pts.length >= 3);
+  function couplerToWorld(q, u, v) {
+    const b = dist(q.B, q.C) || 1e-9, ex = (q.C.x - q.B.x) / b, ey = (q.C.y - q.B.y) / b;
+    return { x: q.B.x + u * ex - v * ey, y: q.B.y + u * ey + v * ex };
+  }
+  function outlineWorld(p, q) {
+    if (!hasOutline(p)) return null;
+    const pts = p.outline.pts.map(o => couplerToWorld(q, o.u, o.v));
+    pts.push(pts[0]); // closed
+    return pts;
+  }
+  function pointInPoly(pt, poly) {
+    let inside = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const a = poly[i], b = poly[j];
+      if ((a.y > pt.y) !== (b.y > pt.y) && pt.x < (b.x - a.x) * (pt.y - a.y) / (b.y - a.y) + a.x) inside = !inside;
+    }
+    return inside;
+  }
   // World-space polylines for every link body in pose q.
   function linkShapes(p, q) {
     const sh = p.shapes || {};
     const fromB = p.armFrom === 'B';
     const anchor = fromB ? q.B : q.C, other = fromB ? q.C : q.B;
-    const input = shapePts(q.A, q.B, sh.input), coupler = shapePts(q.B, q.C, sh.coupler), follower = shapePts(q.D, q.C, sh.follower);
-    const ext = p.ext || {};
+    const input = shapePts(q.A, q.B, sh.input), follower = shapePts(q.D, q.C, sh.follower);
+    const ext = p.ext || {}, outline = outlineWorld(p, q);
+    // with a custom plate, the plate itself is the coupler: no separate bar, roller arm or triangle
+    const coupler = outline ? null : shapePts(q.B, q.C, sh.coupler);
     return {
       input, coupler, follower,
-      arm: shapePts(anchor, q.P, sh.arm),
-      close: p.plate === false || p.barMode ? null : [q.P, other],
+      arm: outline ? null : shapePts(anchor, q.P, sh.arm),
+      close: outline || p.plate === false || p.barMode ? null : [q.P, other],
+      outline,
       // straight extensions that carry a link past its joint (so the joint sits mid-bar)
       inputExt: extend(input, ext.input, false),
       followerExt: extend(follower, ext.follower, false),
-      couplerExt: extend(coupler, ext.coupler, true),
+      couplerExt: outline ? null : extend(coupler, ext.coupler, true),
+      // ...and past the frame pivots A and D
+      inputBack: extend(input, ext.inputBack, true),
+      followerBack: extend(follower, ext.followerBack, true),
     };
+  }
+  // Starting outline: a hull around B, C and the roller axle. The plate stops short of the roller's edge
+  // so the roller still sticks out past it and touches the game piece first.
+  function defaultOutline(p) {
+    const r = (p.rollerD || 2) / 2, pts = [];
+    for (const [u, v, m] of [[0, 0, 1], [p.b, 0, 1], [p.pu, p.pv, Math.max(0.25, Math.min(0.75, r - 0.25))]])
+      for (const [du, dv] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) pts.push({ u: u + du * m, v: v + dv * m });
+    pts.sort((a, b) => a.u - b.u || a.v - b.v);
+    const cross = (o, a, b) => (a.u - o.u) * (b.v - o.v) - (a.v - o.v) * (b.u - o.u);
+    const lo = [], hi = [];
+    for (const pt of pts) { while (lo.length >= 2 && cross(lo[lo.length - 2], lo[lo.length - 1], pt) <= 0) lo.pop(); lo.push(pt); }
+    for (const pt of pts.slice().reverse()) { while (hi.length >= 2 && cross(hi[hi.length - 2], hi[hi.length - 1], pt) <= 0) hi.pop(); hi.push(pt); }
+    return lo.slice(0, -1).concat(hi.slice(0, -1)).map(o => ({ u: Math.round(o.u * 4) / 4, v: Math.round(o.v * 4) / 4 }));
   }
   // Continue a polyline straight past its end (or before its start) by len inches.
   function extend(pl, len, atStart) {
@@ -119,14 +158,20 @@
   }
   function segments(p, q) {
     const segs = [];
-    for (const pl of Object.values(linkShapes(p, q))) if (pl) for (let i = 1; i < pl.length; i++) segs.push([pl[i - 1], pl[i]]);
+    for (const [name, pl] of Object.entries(linkShapes(p, q))) if (pl) {
+      const w = bodyHW(p, name);
+      for (let i = 1; i < pl.length; i++) segs.push([pl[i - 1], pl[i], w]);
+    }
     return segs;
   }
+  // Half-thickness of a body for clearance: bars are linkW wide; a drawn plate outline is already its true edge.
+  const bodyHW = (p, name) => name === 'outline' ? 0 : (p.linkW || 0) / 2;
   // How much room the folded linkage takes: front-to-back depth, and how far the main bars lean from vertical.
   function stowShape(p, q) {
     const hw = (p.linkW || 0) / 2, r = p.rollerD / 2;
     let x0 = q.P.x - r, x1 = q.P.x + r;
-    for (const pl of Object.values(linkShapes(p, q))) if (pl) for (const v of pl) { x0 = Math.min(x0, v.x - hw); x1 = Math.max(x1, v.x + hw); }
+    for (const [name, pl] of Object.entries(linkShapes(p, q))) if (pl) { const w = bodyHW(p, name);
+      for (const v of pl) { x0 = Math.min(x0, v.x - w); x1 = Math.max(x1, v.x + w); } }
     const lean = (u, v) => { const a = Math.abs(Math.atan2(v.x - u.x, v.y - u.y)) / RAD; return Math.min(a, 180 - a); };
     return { depth: x1 - x0, front: x1, tilt: (lean(q.A, q.B) + lean(q.D, q.C)) / 2 };
   }
@@ -174,33 +219,34 @@
     const R = { poses: [], lockAt: null, maxX: -Infinity, maxY: -Infinity, minMuQ: 180, minMuTh: null,
       bumperHitAt: null, floorHitAt: null, railHitAt: null, torque: [], hitLinks: new Set(), rollerHit: false };
     const rail = { x0: env.frameFront - (env.frameLen || 28), x1: env.frameFront, y0: env.railBottom ?? 1, y1: env.railTop ?? 3 };
-    const hw = (p.linkW || 0) / 2, bumperW = inflate(bumper, hw), railW = inflate(rail, hw);
+    // (clearance padding is per body, see bodyHW)
     for (let i = 0; i <= N; i++) {
       const th = p.thStow + (p.thDeploy - p.thStow) * i / N;
       const q = solve(p, th);
       if (!q) { R.lockAt = th; break; }
       R.poses.push(q);
       const segs = segments(p, q);
-      const pts = [q.A, q.B, q.C, q.D, q.P];
-      for (const s of segs) pts.push(s[1]);
-      const mx = Math.max(Math.max(...pts.map(v => v.x)) + hw, q.P.x + r), my = Math.max(Math.max(...pts.map(v => v.y)) + hw, q.P.y + r);
+      let mx = q.P.x + r, my = q.P.y + r, mny = Infinity;
+      for (const s of segs) for (const v of [s[0], s[1]]) { mx = Math.max(mx, v.x + s[2]); my = Math.max(my, v.y + s[2]); mny = Math.min(mny, v.y - s[2]); }
       if (mx > R.maxX) { R.maxX = mx; R.maxXTh = th; }
       if (my > R.maxY) { R.maxY = my; R.maxYTh = th; }
       const muQ = Math.min(q.mu, 180 - q.mu);
       if (muQ < R.minMuQ) { R.minMuQ = muQ; R.minMuTh = th; }
-      if (R.bumperHitAt === null && (circleHitsRect(q.P, r, bumper) || segs.some(s => segHitsRect(s[0], s[1], bumperW))))
+      const ol = outlineWorld(p, q), covers = (rc) => !!ol && pointInPoly({ x: (rc.x0 + rc.x1) / 2, y: (rc.y0 + rc.y1) / 2 }, ol);
+      if (R.bumperHitAt === null && (circleHitsRect(q.P, r, bumper) || segs.some(s => segHitsRect(s[0], s[1], inflate(bumper, s[2]))) || covers(bumper)))
         R.bumperHitAt = th;
-      if (R.floorHitAt === null && Math.min(...pts.map(v => v.y)) - hw < -0.01) R.floorHitAt = th;
-      if (R.railHitAt === null && (circleHitsRect(q.P, r, rail) || segs.some(s => segHitsRect(s[0], s[1], railW))))
+      if (R.floorHitAt === null && mny < -0.01) R.floorHitAt = th;
+      if (R.railHitAt === null && (circleHitsRect(q.P, r, rail) || segs.some(s => segHitsRect(s[0], s[1], inflate(rail, s[2]))) || covers(rail)))
         R.railHitAt = th;
       if (i === 0) { R.stowMaxX = mx; R.stowMaxY = my; const ss = stowShape(p, q); R.stowDepth = ss.depth; R.stowTilt = ss.tilt; }
       if (track) { // which link bodies collide (used by the solver to know what to bend)
         if (circleHitsRect(q.P, r, bumper) || circleHitsRect(q.P, r, rail) || q.P.y - r < -0.5) R.rollerHit = true;
         for (const [name, pl] of Object.entries(linkShapes(p, q))) {
           if (!pl || R.hitLinks.has(name)) continue;
+          const w = bodyHW(p, name), bw = inflate(bumper, w), rw = inflate(rail, w);
           for (let j = 1; j < pl.length; j++) {
             const a = pl[j - 1], b = pl[j];
-            if (segHitsRect(a, b, bumperW) || segHitsRect(a, b, railW) || Math.min(a.y, b.y) - hw < -0.01) { R.hitLinks.add(name); break; }
+            if (segHitsRect(a, b, bw) || segHitsRect(a, b, rw) || Math.min(a.y, b.y) - w < -0.01) { R.hitLinks.add(name); break; }
           }
         }
       }
@@ -249,7 +295,22 @@
     if (list.length > keep) list.length = keep;
     return list;
   }
+  // Limits the solver works to. extOver / heightOver > 0 means the target's roller is already past the limit
+  // (after the safety margin) by that many inches; the limit is then moved out to the target plus 1".
+  function solverLimits(base, env, target) {
+    const margin = Math.max(0, env.margin || 0), r = base.rollerD / 2;
+    const reach = target.x + r - env.frameFront, top = target.y + r;
+    const extOver = reach - (env.extLimit - margin), heightOver = top - (env.heightLimit - margin);
+    return { margin, extOver, heightOver, reach, top,
+      ext: extOver > 0 ? reach + 1 : env.extLimit - margin, height: heightOver > 0 ? top + 1 : env.heightLimit - margin };
+  }
   function createSolver(base, env, opts) {
+    // Safety margin: the solver treats the height and extension limits as this much tighter.
+    // If the target itself is outside them, they are loosened just enough to reach it (the page warns the user),
+    // and designs are ranked down for every inch they go past.
+    const lim = solverLimits(base, env, opts.target), softExt = env.extLimit - lim.margin, softH = env.heightLimit - lim.margin;
+    env = Object.assign({}, env, { extLimit: lim.ext, heightLimit: lim.height });
+    const overPenalty = (R) => 5 * (Math.max(0, R.maxX - env.frameFront - softExt) + Math.max(0, R.maxY - softH));
     const T = opts.target, hw = (base.linkW || 0) / 2, r = base.rollerD / 2, ff = env.frameFront;
     const Z = { x0: Math.min(opts.zone.x0, opts.zone.x1), x1: Math.max(opts.zone.x0, opts.zone.x1),
       y0: Math.min(opts.zone.y0, opts.zone.y1), y1: Math.max(opts.zone.y0, opts.zone.y1) };
@@ -259,11 +320,32 @@
       follower: { u: 0.5, v: 0, style: 'curve' }, arm: { u: 0.5, v: 0, style: 'curve' } };
     const bx0 = Math.min(Z.x0, T.x) - 4, bx1 = Math.max(Z.x1, T.x) + 4;
     const by0 = hw + 0.25, by1 = Math.max(Z.y1, T.y) + 14;
-    const st = { tried: 0, valid: 0, repaired: 0, results: [] };
+    const st = { tried: 0, valid: 0, repaired: 0, results: [], why: {} };
+    const why = (k) => { st.why[k] = (st.why[k] || 0) + 1; }; // rejection tally, handy when nothing is found
     const upright = opts.prefer === 'vertical';
     const mode = opts.bendMode || (opts.allowBends ? 'needed' : 'off');
     const angOn = opts.angle !== undefined && opts.angle !== null, angTol = Math.max(0, opts.angleTol || 0);
     const HO = opts.handoff || null; // { x, y, tol }
+    const SP = opts.stowPoint || null; // { x, y }: where the roller should sit when stowed
+    // A custom coupler plate is kept as drawn: B, C and the roller stay where they are on it.
+    // plateMode: 'keep' = plate, joints and roller exactly as drawn; 'joints' = keep the plate's shape and roller spot,
+    // but let the solver choose where B and C bolt onto it; 'reshape' = design freely and draw a new plate around each design.
+    const plateMode = hasOutline(base) ? (opts.plateMode || 'keep') : 'none';
+    const keepPlate = plateMode === 'keep' || plateMode === 'joints';
+    // plate corners relative to the roller, in the drawn plate's own frame
+    const plateRel = keepPlate ? base.outline.pts.map(o => ({ x: o.u - base.pu, y: o.v - base.pv })) : null;
+    function insidePlate() { // random spot inside the plate, at least 0.5" from its edge (room for a bearing)
+      const xs = plateRel.map(v => v.x), ys = plateRel.map(v => v.y), poly = plateRel.concat([plateRel[0]]);
+      for (let k = 0; k < 30; k++) {
+        const pt = { x: rnd(Math.min(...xs), Math.max(...xs)), y: rnd(Math.min(...ys), Math.max(...ys)) };
+        if (!pointInPoly(pt, poly)) continue;
+        let edge = Infinity; for (let i = 1; i < poly.length; i++) edge = Math.min(edge, segDist(poly[i - 1], poly[i], pt));
+        if (edge >= 0.5) return pt;
+      }
+      return null;
+    }
+    const armLocal = Math.atan2(base.pv, base.pu - (base.armFrom === 'B' ? 0 : base.b)); // roller direction from its anchor, in the plate frame
+    const keptExt = { inputBack: (base.ext && base.ext.inputBack) || 0, followerBack: (base.ext && base.ext.followerBack) || 0 };
 
     // A random point on the perpendicular bisector of P1-P2 that lies inside the pivot zone.
     function onBisector(P1, P2) {
@@ -282,9 +364,8 @@
     }
     function stowOK(p, q) {
       let mx = q.P.x + r, my = q.P.y + r, mn = q.P.y - r;
-      for (const pl of Object.values(linkShapes(p, q))) if (pl) for (const v of pl) {
-        mx = Math.max(mx, v.x + hw); my = Math.max(my, v.y + hw); mn = Math.min(mn, v.y - hw);
-      }
+      for (const [name, pl] of Object.entries(linkShapes(p, q))) if (pl) { const w = bodyHW(p, name);
+        for (const v of pl) { mx = Math.max(mx, v.x + w); my = Math.max(my, v.y + w); mn = Math.min(mn, v.y - w); } }
       return mx <= ff - 0.25 && my <= env.heightLimit && mn >= railTop + 0.25;
     }
     function passes(R) {
@@ -306,7 +387,7 @@
     const armPairs = (p) => firstFix(p, PAIRS.map(([v, w]) => [['input', v], ['follower', w]]));
     // Every way of bending that clears the obstacles: each colliding link alone, and both arms together.
     function bendVariants(p, hit) {
-      if (hit.has('close') || hit.has('inputExt') || hit.has('followerExt') || hit.has('couplerExt')) return [];
+      if (['close', 'outline', 'inputExt', 'followerExt', 'couplerExt', 'inputBack', 'followerBack'].some(n => hit.has(n))) return [];
       const out = [];
       for (const k of ['input', 'follower', 'arm', 'coupler'].filter(n => hit.has(n))) {
         const f = firstFix(p, BENDS.map(v => [[k, v]])); if (f) out.push(f);
@@ -331,14 +412,29 @@
       }
     }
     function consider(p, R, swing, hd) {
-      const s = score(R, swing, p) - 3 * (hd || 0); // passing right through the handoff point beats just grazing it
+      const s = score(R, swing, p) - 3 * (hd || 0) - overPenalty(R); // passing right through the handoff point beats just grazing it
       const cand = { p, R, swing, score: s, handoffD: HO ? hd : null, bent: bentCount(p), curved: sig(p) };
       mergeResult(st.results, cand, keep);
     }
     function tryOne() {
       st.tried++;
       let B, C;
-      if (angOn) {
+      let platePts = null;
+      if (plateMode === 'joints') {
+        // pick where B and C bolt onto the plate, then turn the plate (with an intake angle: so the arm points the right way)
+        const jA = insidePlate(), jB = insidePlate(); if (!jA || !jB || dist(jA, jB) < 2) return;
+        const anchor = base.armFrom === 'B' ? jA : jB; // jA -> B, jB -> C
+        const phi = angOn ? (opts.angle + rnd(-angTol, angTol)) * RAD - Math.atan2(-anchor.y, -anchor.x) : rnd(-Math.PI, Math.PI);
+        const cs = Math.cos(phi), sn = Math.sin(phi), toW = (v) => ({ x: T.x + cs * v.x - sn * v.y, y: T.y + sn * v.x + cs * v.y });
+        B = toW(jA); C = toW(jB); platePts = plateRel.map(toW);
+      } else if (keepPlate) {
+        // The plate (with B, C and the roller on it) is fixed: only choose how it is turned when deployed.
+        // With an intake angle, turn it so the roller arm points the way that was asked for.
+        const phi = angOn ? (opts.angle + rnd(-angTol, angTol)) * RAD - armLocal : rnd(-Math.PI, Math.PI);
+        const ex = Math.cos(phi), ey = Math.sin(phi);
+        B = { x: T.x - base.pu * ex + base.pv * ey, y: T.y - base.pu * ey - base.pv * ex };
+        C = { x: B.x + base.b * ex, y: B.y + base.b * ey };
+      } else if (angOn) {
         // Build the deployed coupler so the roller arm points at the requested angle (within tolerance).
         const phi = (opts.angle + rnd(-angTol, angTol)) * RAD, ux = Math.cos(phi), uy = Math.sin(phi);
         if (base.barMode) {
@@ -353,8 +449,16 @@
         if (base.barMode) { const t = rnd(0.15, 0.85); C = { x: B.x + t * (T.x - B.x), y: B.y + t * (T.y - B.y) }; }
         else C = { x: q4(rnd(bx0, bx1)), y: q4(rnd(by0, by1)) };
       }
-      let A, D;
-      if (HO) {
+      let A, D, stowRot = null;
+      if (SP) {
+        // Two-position synthesis between the deployed target and the stowed point: rotate the deployed coupler so the
+        // roller lands on the stowed point, then put each ground pivot on the perpendicular bisector of its joint's two positions.
+        const dl = rnd(-170, 170) * RAD, cs = Math.cos(dl), sn = Math.sin(dl);
+        const rot = (v) => ({ x: SP.x + cs * (v.x - T.x) - sn * (v.y - T.y), y: SP.y + sn * (v.x - T.x) + cs * (v.y - T.y) });
+        A = onBisector(B, rot(B)); D = onBisector(C, rot(C));
+        if (!A || !D) return;
+        stowRot = { B: rot(B), C: rot(C) };
+      } else if (HO) {
         // Two-position synthesis: rotate the deployed coupler so the roller sits on the handoff point,
         // then put each ground pivot on the perpendicular bisector of its joint's two positions.
         const dl = rnd(-160, 160) * RAD, cs = Math.cos(dl), sn = Math.sin(dl);
@@ -366,16 +470,29 @@
       }
       if (dist(A, D) < 1.5) return;
       const a = dist(A, B), b = dist(B, C), c = dist(D, C);
-      if (a < 2 || b < 2 || c < 2 || a > 36 || b > 36 || c > 36) return;
+      if (a < 2 || b < 2 || c < 2 || a > 36 || b > 36 || c > 36) return why('lengths');
       const cc = couplerCoords(B, C, T);
       const p = Object.assign({}, base, {
         A, D, a, b, c, branch: branchOf(D, B, C), pu: cc.pu, pv: base.barMode ? 0 : cc.pv,
-        shapes: JSON.parse(JSON.stringify(straight)), ext: { input: 0, follower: 0, coupler: 0 },
+        shapes: JSON.parse(JSON.stringify(straight)), ext: Object.assign({ input: 0, follower: 0, coupler: 0 }, keptExt),
         thDeploy: Math.atan2(B.y - A.y, B.x - A.x) / RAD,
       });
-      for (const dir of [1, -1]) {
+      // the plate goes with the new joints: re-express its corners in the new B->C frame (or draw a fresh one)
+      if (platePts) p.outline = { on: true, pts: platePts.map(w => { const cc = couplerCoords(B, C, w); return { u: cc.pu, v: cc.pv }; }) };
+      else if (plateMode === 'reshape') p.outline = { on: true, pts: defaultOutline(p) };
+      for (const dir of SP ? [0] : [1, -1]) {
         let thS = null, best = Infinity, reached = !HO, prevP = T, hd = HO ? Infinity : 0;
-        for (let k = 1; k <= 90; k++) {
+        if (SP) {
+          // The stowed angle is fixed by the stowed point: turn the input the short way from deployed to there.
+          if (branchOf(D, stowRot.B, stowRot.C) !== p.branch) continue; // the other assembly: can't get there without taking it apart
+          let d = Math.atan2(stowRot.B.y - A.y, stowRot.B.x - A.x) / RAD - p.thDeploy;
+          while (d > 180) d -= 360; while (d < -180) d += 360;
+          if (Math.abs(d) < 10) continue;
+          const q = solve(p, p.thDeploy + d);
+          if (!q || dist(q.P, SP) > 0.1 || !stowOK(p, q)) continue;
+          thS = p.thDeploy + d;
+        }
+        for (let k = 1; k <= 90 && !SP; k++) {
           const th = p.thDeploy + dir * 2 * k, q = solve(p, th);
           if (!q) break;
           if (HO) { // the roller has to pass the handoff point before it may stop; remember how close it gets
@@ -389,12 +506,13 @@
             if (m < best) { best = m; thS = th; }
           } else if (thS !== null) break;
         }
-        if (thS === null) continue;
+        if (thS === null) { why('noStow'); continue; }
         const cand = Object.assign({}, p, { thStow: thS, th: thS });
         const swing = Math.abs(thS - p.thDeploy);
         const R = analyze(cand, env, opts.load, 60, mode === 'needed');
         // Motion problems can't be fixed by shape — skip those outright.
-        if (!R.complete || R.minMuQ < minMu || R.rollerHit) continue;
+        if (!R.complete || R.minMuQ < minMu || R.rollerHit) { why(!R.complete ? 'locks' : R.minMuQ < minMu ? 'transmission' : 'rollerHit'); continue; }
+        if (SP && HO) { hd = pathDistance(R.poses, HO).d; if (hd > HO.tol) continue; } // must still pass the handoff on the way
         let found = [];
         if (mode === 'pair') { // always curve input and follower together
           if (R.maxX - ff > env.extLimit + 2 || R.maxY > env.heightLimit + 2) continue; // bends won't rescue these
@@ -403,7 +521,7 @@
         else if (mode === 'needed' && R.maxX - ff <= env.extLimit && R.maxY <= env.heightLimit) {
           found = bendVariants(cand, R.hitLinks); if (found.length) st.repaired++;
         }
-        if (!found.length) continue;
+        if (!found.length) { why(R.bumperHitAt !== null ? 'bumper' : R.floorHitAt !== null ? 'floor' : R.railHitAt !== null ? 'rail' : 'limits'); continue; }
         st.valid++;
         for (const f of found) consider(f.p, f.R, swing, hd);
       }
@@ -412,8 +530,9 @@
     return st;
   }
 
-  const api = { createSolver, mergeResult, solve, branchOf, couplerCoords, analyze, grashof, couplerCurve, segHitsRect, circleHitsRect, dist, RAD,
-    segDist, pathDistance, armAngle, stowShape, bendPoint, bendLocal, shapePts, linkShapes, linkEnds };
+  const api = { createSolver, solverLimits, mergeResult, solve, branchOf, couplerCoords, analyze, grashof, couplerCurve, segHitsRect, circleHitsRect, dist, RAD,
+    segDist, pathDistance, armAngle, stowShape, bendPoint, bendLocal, shapePts, linkShapes, linkEnds,
+    hasOutline, outlineWorld, couplerToWorld, defaultOutline, pointInPoly };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Linkage = api;
 })(typeof window !== 'undefined' ? window : globalThis);
